@@ -49,6 +49,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 @property (nonatomic, strong) UIViewController *gridVC;
 @property (nonatomic, strong) UIView *dimView;
 @property (nonatomic, strong) UIView *card;
+@property (nonatomic, assign) BOOL closing;
 @end
 
 @implementation THSXSheetHostVC {
@@ -125,6 +126,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 }
 
 - (void)layoutCard {
+    if (self.closing) return;
     CGFloat W = self.view.bounds.size.width;
     CGFloat H = self.view.bounds.size.height;
     CGFloat cardW = W - 16;
@@ -531,10 +533,15 @@ static long THSXAppInfoDicCount(void) {
         (void)host.view;          // 强制触发 viewDidLoad，card 才有值
         gSheetView = host.card;
 
-        // 从屏幕底部滑上来
-        host.card.transform = CGAffineTransformMakeTranslation(0, screen.size.height);
+        // 从屏幕底部滑上来（用 frame 动画，避免 transform 与布局互相打架）
+        CGRect target = host.card.frame;
+        CGRect start = target;
+        start.origin.y = screen.size.height;
+        host.card.frame = start;
+        host.dimView.alpha = 0;
         [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
-            host.card.transform = CGAffineTransformIdentity;
+            host.card.frame = target;
+            host.dimView.alpha = 1;
         } completion:nil];
 
         // 布局完成后再补两次样式（防止首帧时 cell 还没创建）
@@ -556,9 +563,16 @@ static long THSXAppInfoDicCount(void) {
 + (void)hide {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (!gToolsWindow || !gSheetView) return;
+        THSXSheetHostVC *host = [gSheetHost isKindOfClass:[THSXSheetHostVC class]] ? (THSXSheetHostVC *)gSheetHost : nil;
+        host.closing = YES;
+
         UIView *sheet = gSheetView;
+        UIView *dim = host.dimView;
+        CGRect r = sheet.frame;
+        r.origin.y = [UIScreen mainScreen].bounds.size.height;
         [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
-            sheet.transform = CGAffineTransformMakeTranslation(0, sheet.bounds.size.height + 60);
+            sheet.frame = r;
+            dim.alpha = 0;
         } completion:^(BOOL finished) {
             [gToolsWindow setHidden:YES];
             gToolsWindow = nil;
