@@ -188,6 +188,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 + (BOOL)loadLocalProfile;
 + (void)buildSheetWindow;
 + (void)installGridLayoutHook;
++ (BOOL)tryTapHoldingsItem;
 + (void)applySheetStyleToGridVC:(UIViewController *)vc;
 + (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force;
 + (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;+ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
@@ -442,11 +443,108 @@ static long THSXAppInfoDicCount(void) {
     CGPoint p = [g locationInView:bar];
     UIView *itemView = [THSXTools tabItemViewAtPoint:p inBar:bar];
     NSString *title = itemView ? [THSXTools titleOfTabItemView:itemView] : nil;
-    if (![title containsString:@"行情"]) {
-        THSXLog(@"TOOLS 长按不在行情上（%@），忽略", title.length ? title : @"未识别");
+    if ([title containsString:@"行情"]) {
+        [THSXTools show];
         return;
     }
-    [THSXTools show];
+    if ([title containsString:@"自选"]) {
+        THSXLog(@"TOOLS 长按自选 → 跳持仓股");
+        [THSXTools jumpToHoldings];
+        return;
+    }
+    THSXLog(@"TOOLS 长按不在行情/自选上（%@），忽略", title.length ? title : @"未识别");
+}
+
+#pragma mark 持仓股
+
+static UILabel *THSXFindLabelWithText(UIView *root, NSString *text, NSInteger depth) {
+    if (!root || depth > 30) return nil;
+    if ([root isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)root).text;
+        if (t.length && [t containsString:text]) return (UILabel *)root;
+    }
+    for (UIView *sub in root.subviews) {
+        UILabel *r = THSXFindLabelWithText(sub, text, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static UIButton *THSXFindButtonIn(UIView *root, NSInteger depth) {
+    if (!root || depth > 6) return nil;
+    if ([root isKindOfClass:[UIButton class]]) return (UIButton *)root;
+    for (UIView *sub in root.subviews) {
+        UIButton *r = THSXFindButtonIn(sub, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (BOOL)tryTapHoldingsItem {
+    UIWindow *key = [THSXDiag keyWindow];
+    if (!key) return NO;
+    UILabel *label = THSXFindLabelWithText(key, @"持仓股", 0);
+    if (!label) return NO;
+
+    UIView *item = label;
+    NSInteger guard = 0;
+    while (item && guard++ < 8) {
+        NSString *name = THSXNameOf(item);
+        if ([name containsString:@"ItemView"] || [name containsString:@"Cell"]) break;
+        item = item.superview;
+    }
+    UIButton *btn = THSXFindButtonIn(item ?: label, 0);
+    if (!btn) {
+        // 没找到按钮就顺着祖先找最近的可点击控件
+        UIView *p = label.superview;
+        NSInteger g2 = 0;
+        while (p && g2++ < 6) {
+            if ([p isKindOfClass:[UIControl class]]) {
+                [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                THSXLog(@"WATCH 点击持仓股（control=%@）", THSXNameOf(p));
+                return YES;
+            }
+            p = p.superview;
+        }
+        THSXLog(@"WATCH 找到『持仓股』但没找到可点击控件");
+        return NO;
+    }
+    [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+    THSXLog(@"WATCH 已点击持仓股（btn=%@ item=%@ hidden=%d）",
+            THSXNameOf(btn), THSXNameOf(item), (int)item.hidden);
+    return YES;
+}
+
++ (void)jumpToHoldings {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *key = [THSXDiag keyWindow];
+        if (!key) return;
+
+        // 先切到自选页
+        UIViewController *tabVC = [self findTabController:key.rootViewController depth:0];
+        if ([tabVC isKindOfClass:[UITabBarController class]]) {
+            UITabBarController *tc = (UITabBarController *)tabVC;
+            NSArray<UIViewController *> *vcs = tc.viewControllers;
+            for (NSUInteger i = 0; i < vcs.count; i++) {
+                NSString *title = vcs[i].tabBarItem.title ?: vcs[i].title;
+                if ([title isKindOfClass:[NSString class]] && [title containsString:@"自选"]) {
+                    if (tc.selectedIndex != i) [tc setSelectedIndex:i];
+                    break;
+                }
+            }
+        }
+
+        // 自选页渲染出来后点「持仓股」，最多重试 4 次
+        NSArray<NSNumber *> *delays = @[@0.35, @0.8, @1.4, @2.2];
+        for (NSNumber *d in delays) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                if ([self tryTapHoldingsItem]) {
+                    THSXLog(@"WATCH 持仓股跳转完成（延迟 %.2fs）", d.doubleValue);
+                }
+            });
+        }
+    });
 }
 
 + (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar {

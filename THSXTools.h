@@ -26,4 +26,7 @@
 /// 底栏高度（用于把浮窗抬到底栏上方）
 + (CGFloat)tabBarHeight;
 
+/// 跳到自选页的「持仓股」分组
++ (void)jumpToHoldings;
+
 @end
