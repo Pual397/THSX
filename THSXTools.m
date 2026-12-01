@@ -143,6 +143,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 @interface THSXTools ()
 @property (nonatomic, assign) BOOL animating;
 + (BOOL)warmUpHomeDataNow;
++ (BOOL)loadLocalProfile;
 + (void)buildSheetWindow;
 + (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;
 + (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
@@ -181,13 +182,52 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
 #pragma mark 数据预热
 
-static long THSXCachedAppCount(void) {
+static id THSXCacheManager(void) {
     Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
-    if (!cls) return -1;
-    id mgr = [cls performSelector:NSSelectorFromString(@"sharedInstance")];
+    if (!cls) return nil;
+    SEL sel = NSSelectorFromString(@"sharedInstance");
+    if (![cls respondsToSelector:sel]) return nil;
+    id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    return fn((id)cls, sel);
+}
+
+static long THSXCachedAppCount(void) {
+    id mgr = THSXCacheManager();
     if (!mgr) return -1;
     id arr = [mgr valueForKey:@"myAppArr"];
     return [arr isKindOfClass:[NSArray class]] ? (long)[arr count] : -1;
+}
+
+static long THSXAppInfoDicCount(void) {
+    id mgr = THSXCacheManager();
+    if (!mgr) return -1;
+    id dic = [mgr valueForKey:@"appIdInfoDic"];
+    return [dic isKindOfClass:[NSDictionary class]] ? (long)[dic count] : -1;
+}
+
+/// 让 App 自己的配置加载器把本地缓存的配置 JSON 灌进 HXFeedAppCloudCacheManager
++ (BOOL)loadLocalProfile {
+    Class cls = NSClassFromString(@"HXFeedAppManagerDataService");
+    if (!cls) {
+        THSXLog(@"TOOLS 找不到 HXFeedAppManagerDataService");
+        return NO;
+    }
+    SEL selLocal = NSSelectorFromString(@"getLocalFileString");
+    if ([cls respondsToSelector:selLocal]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id s = fn((id)cls, selLocal);
+        THSXLog(@"TOOLS 本地配置 JSON 长度=%ld",
+                [s isKindOfClass:[NSString class]] ? (long)[(NSString *)s length] : -1);
+    }
+    SEL selLoad = NSSelectorFromString(@"loadProfile");
+    if (![cls respondsToSelector:selLoad]) {
+        THSXLog(@"TOOLS HXFeedAppManagerDataService 没有 loadProfile");
+        return NO;
+    }
+    void (*fn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+    fn((id)cls, selLoad);
+    THSXLog(@"TOOLS 已调用 loadProfile，应用定义字典=%ld", THSXAppInfoDicCount());
+    return YES;
 }
 
 + (void)logCacheState {
@@ -222,7 +262,10 @@ static long THSXCachedAppCount(void) {
 + (BOOL)warmUpHomeDataNow {
     if (gWarmHomeVC) return YES;
 
-    // 先让缓存管理器自己对齐一次（默认应用 + 用户配置）
+    // 1) 先让 App 自己的配置加载器读本地缓存（这一步才会填 confModel / appIdInfoDic）
+    [self loadLocalProfile];
+
+    // 2) 再让缓存管理器对齐一次（默认应用 + 用户配置）
     Class cacheCls = NSClassFromString(@"HXFeedAppCloudCacheManager");
     if (cacheCls) {
         id mgr = [cacheCls performSelector:NSSelectorFromString(@"sharedInstance")];
@@ -513,6 +556,12 @@ static NSString *THSXDescribeValue(id value) {
     NSMutableString *sb = [NSMutableString string];
 
     [sb appendString:@"=== 工具浮窗/宫格 数据链诊断 ===\n"];
+
+    // 先尝试让 App 自己的配置加载器读一次本地缓存，并把前后变化记进来
+    long dicBefore = THSXAppInfoDicCount();
+    BOOL loaded = [self loadLocalProfile];
+    long dicAfter = THSXAppInfoDicCount();
+    [sb appendFormat:@"loadProfile: 调用=%d  appIdInfoDic %ld -> %ld\n", loaded, dicBefore, dicAfter];
 
     Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
     [sb appendFormat:@"HXFeedAppCloudCacheManager: %@\n", cls ? @"存在" : @"不存在"];
