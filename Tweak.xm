@@ -9,6 +9,7 @@
 #import "THSXPanel.h"
 #import "THSXHome.h"
 #import "THSXTools.h"
+#import "THSXHQ.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
 
@@ -51,6 +52,11 @@
 @interface HXFeedAppCloudCacheManager : NSObject
 - (void)setMaxGridCount:(long)count;
 - (long)maxGridCount;
+@end
+
+@interface HXKaiPingAdManager : NSObject
+- (BOOL)needToShowAd;
+- (BOOL)isShowKaiPingAd;
 @end
 
 #pragma mark - 小工具
@@ -331,6 +337,20 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
+#pragma mark - 开屏封面 / 开屏广告
+
+%hook HXKaiPingAdManager
+
+- (BOOL)needToShowAd {
+    return NO;
+}
+
+- (BOOL)isShowKaiPingAd {
+    return NO;
+}
+
+%end
+
 #pragma mark - 安全检测旁路（12.18.00 实测：实例检测与 safeExit 本来就是空实现，
 #pragma mark   但登录/交易流程会读 hx_isJailbroken，这里统一给 NO）
 
@@ -420,6 +440,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
             [THSXHome startWatching];
             [THSXTools startWatching];
             [THSXTools warmUpHomeData];
+            [THSXHQ startWatching];
         });
     }
 }
