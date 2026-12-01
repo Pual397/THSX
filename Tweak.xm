@@ -54,11 +54,6 @@
 - (long)maxGridCount;
 @end
 
-@interface HXKaiPingAdManager : NSObject
-- (BOOL)needToShowAd;
-- (BOOL)isShowKaiPingAd;
-@end
-
 #pragma mark - 小工具
 
 static NSString *THSXTitlesOfViewControllers(NSArray *vcs) {
@@ -337,20 +332,6 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
-#pragma mark - 开屏封面 / 开屏广告
-
-%hook HXKaiPingAdManager
-
-- (BOOL)needToShowAd {
-    return NO;
-}
-
-- (BOOL)isShowKaiPingAd {
-    return NO;
-}
-
-%end
-
 #pragma mark - 安全检测旁路（12.18.00 实测：实例检测与 safeExit 本来就是空实现，
 #pragma mark   但登录/交易流程会读 hx_isJailbroken，这里统一给 NO）
 
@@ -435,12 +416,15 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
                        dispatch_get_main_queue(), ^{
             [THSXPanel installWhenReady];
         });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [THSXHQ startWatching];
+        });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXHome startWatching];
             [THSXTools startWatching];
             [THSXTools warmUpHomeData];
-            [THSXHQ startWatching];
         });
     }
 }

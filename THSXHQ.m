@@ -10,6 +10,7 @@ static dispatch_source_t gWatchTimer = nil;
 static BOOL gDefaultTabApplied = NO;
 static NSTimeInterval gStartTime = 0;
 static NSInteger gHiddenCards = 0;
+static NSInteger gTickCount = 0;
 
 @implementation THSXHQ
 
@@ -42,26 +43,14 @@ static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger d
     if (!view) return;
     NSString *name = THSXNameOf(view);
 
-    // 1) 快捷入口那一排（选股 / 打新日历 / ETF基金 / 同花顺热榜 / 大盘回顾 / 北交所）
+    // 快捷入口那一排（选股 / 打新日历 / ETF基金 / 同花顺热榜 / 大盘回顾 / 北交所）
+    // 只认 DSLRender.ShortcutsList，绝不按文本猜卡片，避免误伤大盘卡片
     if ([name containsString:@"ShortcutsList"]) {
         UIView *card = THSXAncestorNamed(view, @"CardContainer");
         if (card && !card.hidden) {
             card.hidden = YES;
             gHiddenCards++;
-            THSXLog(@"HQ 隐藏快捷入口那一排（class=%@ h=%.0f）", THSXNameOf(card), card.frame.size.height);
-        }
-    }
-
-    // 2) 晚间复盘卡片：靠标题文本定位，再往上找到卡片容器
-    if ([view isKindOfClass:[UILabel class]]) {
-        NSString *text = ((UILabel *)view).text;
-        if (text.length && [text containsString:@"晚间复盘"]) {
-            UIView *card = THSXAncestorNamed(view, @"CardContainer");
-            if (card && !card.hidden) {
-                card.hidden = YES;
-                gHiddenCards++;
-                THSXLog(@"HQ 隐藏晚间复盘卡片（class=%@ h=%.0f）", THSXNameOf(card), card.frame.size.height);
-            }
+            THSXLog(@"HQ 隐藏快捷入口那一排（card=%@ h=%.0f）", THSXNameOf(card), card.frame.size.height);
         }
     }
 
@@ -121,12 +110,13 @@ static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger d
             if (gWatchTimer) return;
             gWatchTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
             dispatch_source_set_timer(gWatchTimer,
-                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                                      (uint64_t)(1.2 * NSEC_PER_SEC),
-                                      (uint64_t)(0.3 * NSEC_PER_SEC));
+                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                                      (uint64_t)(0.4 * NSEC_PER_SEC),
+                                      (uint64_t)(0.1 * NSEC_PER_SEC));
             dispatch_source_set_event_handler(gWatchTimer, ^{
                 [self applyDefaultTabIfNeeded];
-                [self cleanNow];
+                gTickCount++;
+                if (gTickCount % 2 == 0) [self cleanNow];   // 清卡片约 0.8s 一次
             });
             dispatch_resume(gWatchTimer);
         });
