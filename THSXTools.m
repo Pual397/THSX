@@ -211,6 +211,18 @@ static long THSXCachedAppCount(void) {
 /// 同步预热：把首页 VC 建出来（不显示），触发 App 自己的"我的应用"加载
 + (BOOL)warmUpHomeDataNow {
     if (gWarmHomeVC) return YES;
+
+    // 先让缓存管理器自己对齐一次（默认应用 + 用户配置）
+    Class cacheCls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (cacheCls) {
+        id mgr = [cacheCls performSelector:NSSelectorFromString(@"sharedInstance")];
+        SEL selCheck = NSSelectorFromString(@"checkMyAppState");
+        if (mgr && [mgr respondsToSelector:selCheck]) {
+            void (*fn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+            fn(mgr, selCheck);
+        }
+    }
+
     Class cls = NSClassFromString(@"_TtC13HXAMFrontPage38HXHomePageRegisteredUserViewController");
     if (!cls) {
         THSXLog(@"TOOLS 找不到首页 VC，无法预热");
