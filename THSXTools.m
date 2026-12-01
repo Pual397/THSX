@@ -44,7 +44,9 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 @property (nonatomic, strong) UIView *card;
 @end
 
-@implementation THSXSheetHostVC
+@implementation THSXSheetHostVC {
+    BOOL _styling;
+}
 
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -107,32 +109,74 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
+    [self layoutCard];
+}
+
+- (NSInteger)gridItemCount {
+    UICollectionView *cv = THSXFirstCollectionView(self.gridVC.view, 0);
+    return cv ? THSXItemCount(cv) : -1;
+}
+
+- (void)layoutCard {
     CGFloat W = self.view.bounds.size.width;
     CGFloat H = self.view.bounds.size.height;
     CGFloat cardW = W - 16;
 
-    NSInteger rows = 3;
-    if (self.gridVC && self.gridVC.isViewLoaded) {
-        UICollectionView *cv = THSXFirstCollectionView(self.gridVC.view, 0);
-        NSInteger items = cv ? THSXItemCount(cv) : -1;
-        if (items > 0) rows = (items + 4) / 5;
-        if (rows < 2) rows = 2;
-        if (rows > 4) rows = 4;
-    }
-    CGFloat rowH = 70;
-    CGFloat cardH = rows * rowH + 24;
-    CGFloat safeBottom = 0;
-    if (@available(iOS 11.0, *)) safeBottom = self.view.safeAreaInsets.bottom;
-    if (safeBottom < 8) safeBottom = 8;
+    CGFloat tabH = [THSXTools tabBarHeight];
+    if (tabH <= 0) tabH = 83;
 
-    CGFloat targetY = H - cardH - safeBottom;
-    self.card.frame = CGRectMake(8, targetY, cardW, cardH);
+    // 遮罩只盖到工具栏上方，底栏保持可点
+    self.dimView.frame = CGRectMake(0, 0, W, H - tabH);
+    self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+
+    CGFloat maxCardH = H - tabH - 16 - 56;   // 顶部至少留 56pt
+
+    NSInteger cols = 4;
+    CGFloat rowH = 88;
+    NSInteger items = [self gridItemCount];
+    NSInteger rows = items > 0 ? (items + cols - 1) / cols : 3;
+    if (rows < 2) rows = 2;
+    NSInteger maxRows = (NSInteger)((maxCardH - 24) / rowH);
+    if (maxRows < 2) maxRows = 2;
+    if (rows > maxRows) rows = maxRows;
+
+    CGFloat cardH = rows * rowH + 24;
+    CGFloat cardY = H - tabH - 8 - cardH;
+    self.card.frame = CGRectMake(8, cardY, cardW, cardH);
 
     UIView *handle = [self.card viewWithTag:0x7B5D0004];
     handle.center = CGPointMake(cardW / 2, 10);
 
     if (self.gridVC && self.gridVC.isViewLoaded) {
         self.gridVC.view.frame = CGRectMake(8, 20, cardW - 16, cardH - 28);
+    }
+    [self styleGrid];
+}
+
+/// 宫格改成 4 列 + 放大，并把 cell 内容整体放大一点
+- (void)styleGrid {
+    if (_styling) return;
+    UICollectionView *cv = THSXFirstCollectionView(self.gridVC.view, 0);
+    if (!cv || ![cv.collectionViewLayout isKindOfClass:[UICollectionViewFlowLayout class]]) return;
+    CGFloat w = cv.bounds.size.width;
+    if (w < 10) return;
+
+    UICollectionViewFlowLayout *flow = (UICollectionViewFlowLayout *)cv.collectionViewLayout;
+    CGFloat itemW = w / 4.0;
+    if (fabs(flow.itemSize.width - itemW) > 0.5 || fabs(flow.itemSize.height - 88) > 0.5) {
+        _styling = YES;
+        flow.itemSize = CGSizeMake(itemW, 88);
+        flow.minimumInteritemSpacing = 0;
+        flow.minimumLineSpacing = 4;
+        [flow invalidateLayout];
+        [cv reloadData];
+        [cv layoutIfNeeded];
+        _styling = NO;
+    }
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (CGAffineTransformEqualToTransform(cell.contentView.transform, CGAffineTransformIdentity)) {
+            cell.contentView.transform = CGAffineTransformMakeScale(1.22, 1.22);
+        }
     }
 }
 
@@ -145,8 +189,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 + (BOOL)warmUpHomeDataNow;
 + (BOOL)loadLocalProfile;
 + (void)buildSheetWindow;
-+ (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;
-+ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
++ (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;+ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
 + (NSString *)titleOfTabItemView:(UIView *)view;
 + (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth;
 @end
@@ -346,6 +389,22 @@ static long THSXAppInfoDicCount(void) {
         if (r) return r;
     }
     return nil;
+}
+
++ (CGFloat)tabBarHeight {
+    UIWindow *key = [THSXDiag keyWindow];
+    if (!key) return 0;
+    UIViewController *tabVC = [self findTabController:key.rootViewController depth:0];
+    if (!tabVC) return 0;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        UIView *bar = fn(tabVC, sel);
+        if ([bar isKindOfClass:[UIView class]] && bar.bounds.size.height > 20) {
+            return bar.bounds.size.height;
+        }
+    }
+    return 0;
 }
 
 + (void)ensureGestureInstalled {

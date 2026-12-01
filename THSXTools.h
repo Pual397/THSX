@@ -23,4 +23,7 @@
 /// 工具浮窗/宫格数据链诊断（一次性打印所有关键字段）
 + (NSString *)diagnoseText;
 
+/// 底栏高度（用于把浮窗抬到底栏上方）
++ (CGFloat)tabBarHeight;
+
 @end
