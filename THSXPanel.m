@@ -15,6 +15,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
 @interface THSXPanel (Toast)
 + (void)toast:(NSString *)msg;
++ (UIViewController *)presenterForShare;
 @end
 
 #pragma mark - 悬浮球
@@ -76,8 +77,12 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
     NSString *text = [THSXDiag snapshotScope:THSXScopeFull];
-    [THSXDiag saveAndCopy:text name:@"full"];
-    [THSXPanel toast:[NSString stringWithFormat:@"已抓现场并复制剪贴板（%lu 字符）", (unsigned long)text.length]];
+    NSString *path = [THSXDiag saveAndCopy:text name:@"full"];
+    if (path.length && [[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        [THSXPanel shareFileAtPath:path];
+    } else {
+        [THSXPanel toast:@"抓取失败，见 Documents/THSX"];
+    }
 }
 
 @end
@@ -93,12 +98,14 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) NSArray<UIButton *> *row1;
 @property (nonatomic, strong) NSArray<UIButton *> *row2;
+@property (nonatomic, copy) NSString *lastCapturePath;
 - (void)captureFull;
 - (void)captureTabBar;
 - (void)showTabBarReport;
 - (void)capture:(THSXScope)scope tag:(NSString *)tag;
 - (void)dumpClasses;
 - (void)copyAll;
+- (void)shareLast;
 - (void)clearEvents;
 - (void)close;
 @end
@@ -167,9 +174,9 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     }
     self.textView.textContainerInset = UIEdgeInsetsMake(6, 6, 6, 6);
     self.textView.layer.cornerRadius = 8;
-    self.textView.text = @"点「抓现场」导出当前界面的视图层级；点「底栏诊断」只导 TabBarControllerEx 的内部状态；\n"
-                          "点「只抓底栏」只导底栏相关结构。\n"
-                          "长按悬浮球 = 直接抓现场并复制剪贴板。\n"
+    self.textView.text = @"抓取后会生成 txt 文件并自动弹出分享菜单（可 AirDrop / 存到「文件」/ 发微信）。\n"
+                          "「抓现场」全量层级；「底栏诊断」只导 TabBarControllerEx 状态；「只抓底栏」只导底栏相关。\n"
+                          "长按悬浮球 = 直接抓全量并分享。\n"
                           "文件保存在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
 
@@ -182,6 +189,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
     self.row2 = @[
         [self button:@"复制" action:@selector(copyAll)],
+        [self button:@"分享" action:@selector(shareLast)],
         [self button:@"清空事件" action:@selector(clearEvents)],
         [self button:@"关闭" action:@selector(close)],
     ];
@@ -232,7 +240,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.statusLabel.frame = CGRectMake(pad, ty + self.textView.frame.size.height + 4, cw, statusH);
 
     CGFloat by2 = h - bottomH - 10;
-    CGFloat bw2 = (cw - gap * 2) / 3;
+    CGFloat bw2 = (cw - gap * 3) / 4;
     for (NSUInteger i = 0; i < self.row2.count; i++) {
         self.row2[i].frame = CGRectMake(pad + i * (bw2 + gap), by2, bw2, bottomH);
     }
@@ -262,18 +270,22 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     NSString *text = [THSXDiag tabBarReport];
     NSString *path = [THSXDiag saveAndCopy:text name:@"tabbar-report"];
     self.textView.text = text;
-    self.statusLabel.text = [NSString stringWithFormat:@"底栏诊断 %lu 字符 · 已复制 · %@",
+    self.lastCapturePath = path;
+    self.statusLabel.text = [NSString stringWithFormat:@"底栏诊断 %lu 字符 · %@",
                              (unsigned long)text.length, path.lastPathComponent];
     [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
 }
 
 - (void)capture:(THSXScope)scope tag:(NSString *)tag {
     NSString *text = [THSXDiag snapshotScope:scope];
     NSString *path = [THSXDiag saveAndCopy:text name:tag];
     self.textView.text = text;
-    self.statusLabel.text = [NSString stringWithFormat:@"%lu 字符 · 已复制到剪贴板 · %@",
+    self.lastCapturePath = path;
+    self.statusLabel.text = [NSString stringWithFormat:@"%lu 字符 · %@",
                              (unsigned long)text.length, path.lastPathComponent];
     [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
 }
 
 - (void)dumpClasses {
@@ -285,9 +297,24 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
                        [[NSCharacterSet alphanumericCharacterSet] invertedSet]] componentsJoinedByString:@""];
     NSString *name = [@"classes-" stringByAppendingString:(safe.length ? safe : @"all")];
     NSString *path = [THSXDiag saveAndCopy:text name:name];
+    self.lastCapturePath = path;
     self.statusLabel.text = [NSString stringWithFormat:@"类结构 %@ · %lu 字符 · %@",
                              kw, (unsigned long)text.length, path.lastPathComponent];
     [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
+}
+
+- (void)shareLast {
+    NSString *path = self.lastCapturePath;
+    if (!path.length || ![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        if (self.textView.text.length == 0) {
+            [THSXPanel toast:@"还没有可分享的内容"];
+            return;
+        }
+        path = [THSXDiag saveAndCopy:self.textView.text name:@"manual"];
+        self.lastCapturePath = path;
+    }
+    [THSXPanel shareFileAtPath:path];
 }
 
 - (void)copyAll {
@@ -411,6 +438,51 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
             w.hidden = YES;
         });
     });
+}
+
++ (void)shareFileAtPath:(NSString *)path {
+    if (![path isKindOfClass:[NSString class]] || path.length == 0) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+            [self toast:@"文件还没写出来，无法分享"];
+            return;
+        }
+        UIViewController *presenter = [self presenterForShare];
+        if (!presenter) {
+            [self toast:@"分享菜单已经打开了"];
+            return;
+        }
+        NSURL *url = [NSURL fileURLWithPath:path];
+        UIActivityViewController *avc = [[UIActivityViewController alloc]
+                                         initWithActivityItems:@[url]
+                                         applicationActivities:nil];
+        avc.completionWithItemsHandler = ^(UIActivityType type, BOOL completed, NSArray *items, NSError *error) {
+            [THSXDiag event:@"[THSX] 分享结束 completed=%d type=%@ err=%@",
+             completed, type ?: @"-", error.localizedDescription ?: @"-"];
+        };
+        if (avc.popoverPresentationController) {
+            avc.popoverPresentationController.sourceView = presenter.view;
+            avc.popoverPresentationController.sourceRect =
+                CGRectMake(CGRectGetMidX(presenter.view.bounds), CGRectGetMidY(presenter.view.bounds), 1, 1);
+        }
+        [presenter presentViewController:avc animated:YES completion:nil];
+        [THSXDiag event:@"[THSX] 弹出分享菜单 %@", path.lastPathComponent];
+    });
+}
+
+/// 分享用的 presenter：优先用面板窗口（全屏），保证分享菜单不会被 54x54 的悬浮球窗口裁掉
++ (UIViewController *)presenterForShare {
+    UIViewController *presenter = nil;
+    if (gPanelWindow) {
+        gPanelWindow.hidden = NO;
+        presenter = gPanelWindow.rootViewController;
+    }
+    if (!presenter) presenter = [THSXDiag keyWindow].rootViewController;
+    while (presenter.presentedViewController) {
+        presenter = presenter.presentedViewController;
+    }
+    if ([presenter isKindOfClass:[UIActivityViewController class]]) return nil;
+    return presenter;
 }
 
 - (void)showPanel {

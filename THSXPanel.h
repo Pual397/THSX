@@ -15,4 +15,7 @@
 - (void)showPanel;
 - (void)hidePanel;
 
+/// 弹出系统分享菜单（AirDrop / 存储到「文件」/ 发微信 等）
++ (void)shareFileAtPath:(NSString *)path;
+
 @end
