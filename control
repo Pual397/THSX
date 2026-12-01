@@ -1,7 +1,7 @@
 Package: com.ds.thsx
 Name: THSX
-Version: 0.5.0
-Description: 同花顺至尊版 界面裁剪（底栏四项 + 首页只留工具宫格并置底、行数可调 + 诊断/分享）
+Version: 0.6.0
+Description: 同花顺至尊版 界面裁剪（底栏四项 + 首页只留工具宫格并置底、行数可调、解除两栏限制 + 诊断/分享）
 Section: Tweaks
 Depends: firmware (>= 14.0), mobilesubstrate
 Priority: optional

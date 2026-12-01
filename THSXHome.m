@@ -53,6 +53,12 @@ static NSUInteger gOriginalIndex = 0;
     [[NSUserDefaults standardUserDefaults] synchronize];
 }
 
++ (NSInteger)desiredMaxCells {
+    NSInteger cols = 5;   // 首页宫格固定 5 列
+    NSInteger n = cols * [self rows];
+    return MAX(10, n);
+}
+
 #pragma mark - 查找
 
 static UIViewController *THSXViewControllerFor(UIView *view) {
@@ -293,6 +299,23 @@ static NSInteger THSXGridItemCount(UICollectionView *grid) {
          f.sectionInset.top, f.sectionInset.left, f.sectionInset.bottom, f.sectionInset.right];
     }
     [sb appendFormat:@"contentSize=%.1fx%.1f\n", grid.contentSize.width, grid.contentSize.height];
+
+    // 深层限制：HXFeedAppCloudCacheManager._maxGridCount（getMyShowAppArr 会砍掉尾部）
+    Class cacheCls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (cacheCls) {
+        id mgr = [cacheCls performSelector:NSSelectorFromString(@"sharedInstance")];
+        if (mgr) {
+            long maxCount = 0;
+            SEL selMax = NSSelectorFromString(@"maxGridCount");
+            if ([mgr respondsToSelector:selMax]) {
+                long (*fn)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+                maxCount = fn(mgr, selMax);
+            }
+            id arr = [mgr valueForKey:@"myAppShowArr"];
+            [sb appendFormat:@"缓存管理器 maxGridCount=%ld myAppShowArr=%ld 期望格子数=%ld\n",
+             maxCount, (long)[arr count], (long)[self desiredMaxCells]];
+        }
+    }
     [sb appendFormat:@"首页 view frame=[%.1f,%.1f %.1fx%.1f]\n",
      page.view.frame.origin.x, page.view.frame.origin.y,
      page.view.frame.size.width, page.view.frame.size.height];

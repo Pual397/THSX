@@ -15,6 +15,9 @@
 + (NSInteger)rows;
 + (void)setRows:(NSInteger)rows;
 
+/// 期望的最大格子数（5 列 × 行数），用于解除 maxGridCount 限制
++ (NSInteger)desiredMaxCells;
+
 /// VC 出现时调用；只会对首页 VC 生效
 + (void)handleAppear:(UIViewController *)vc;
 

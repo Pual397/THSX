@@ -8,7 +8,12 @@
 
 - 只保留工具宫格（`HXHomePageGridCell` 那一块），首页其余内容（导航条、决策工具行、卡片、推荐流）全部隐藏。
 - 宫格**搬到底部**（Tab 栏正上方），是**同一个 UICollectionView 实例**，点击行为不变。
-- 行数 2~5 可调（面板「行数- / 行数+」），同时把 `HXGridAppDataService.maxShowCount` 抬高（3 行 = 15 个、4 行 = 20 个），否则宫格数据只有 2 行的量。
+- 行数 2~5 可调（面板「行数- / 行数+」）。
+- **解除"只能两栏"的深层限制**：`HXGridAppDataService -setMaxShowCount:` 只是转发到
+  `HXFeedAppCloudCacheManager -setMaxGridCount:`（ivar `_maxGridCount`）；
+  真正的截断在 `-getMyShowAppArr`：`_myAppShowArr.count > _maxGridCount` 时
+  `removeObjectsInRange:(maxGridCount, count - maxGridCount)` 把尾部应用丢掉。
+  现在直接 hook `-setMaxGridCount:`，把上限抬到 `5 × 行数`（3 行=15、4 行=20、5 行=25）。
 - 「首页✓」开关：关掉会还原原来的首页布局（宫格搬回原位）。
 - 低频看护（每 1.5s 一次，只在首页存在时动作）：App 重新布局后自动再摆一次。
 

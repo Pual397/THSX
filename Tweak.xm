@@ -47,6 +47,11 @@
 - (long)getMaxShowCount;
 @end
 
+@interface HXFeedAppCloudCacheManager : NSObject
+- (void)setMaxGridCount:(long)count;
+- (long)maxGridCount;
+@end
+
 #pragma mark - 小工具
 
 static NSString *THSXTitlesOfViewControllers(NSArray *vcs) {
@@ -290,23 +295,34 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
-#pragma mark - 首页宫格：行数上限
+#pragma mark - 首页宫格：解除"只能两栏"的深层限制
 
-%hook HXGridAppDataService
+// HXGridAppDataService -setMaxShowCount: 只是转发到
+// HXFeedAppCloudCacheManager -setMaxGridCount:（ivar _maxGridCount）。
+// 真正的截断在 -getMyShowAppArr：_myAppShowArr.count > _maxGridCount 时
+// removeObjectsInRange:(maxGridCount, count - maxGridCount)，把尾部应用直接丢掉。
+// 所以要把这一层的上限抬起来，否则行数调多大都只有 2 行数据。
+%hook HXFeedAppCloudCacheManager
 
-- (void)setMaxShowCount:(long)count {
-    // 首页宫格的 maxShowCount 决定"最多显示几个应用"（2 行 × 5 列 ≈ 10），
-    // 想放到 3~4 行就得把这个数量一起抬高；小的网格（count < 8）不动。
-    if (count >= 8 && [THSXHome enabled]) {
-        long cols = count / 2;
-        if (cols < 4) cols = 5;
-        long want = cols * [THSXHome rows];
+- (void)setMaxGridCount:(long)count {
+    if ([THSXHome enabled]) {
+        long want = (long)[THSXHome desiredMaxCells];
         if (want > count) {
-            THSXLog(@"GRID maxShowCount %ld -> %ld (rows=%ld)", count, want, (long)[THSXHome rows]);
+            THSXLog(@"GRID maxGridCount %ld -> %ld（白名单放行尾部应用）", count, want);
             %orig(want);
             return;
         }
     }
+    %orig(count);
+}
+
+%end
+
+%hook HXGridAppDataService
+
+- (void)setMaxShowCount:(long)count {
+    // 只记录，不在这里改：真正生效的字段是 _maxGridCount（上面那个 hook）
+    THSXLog(@"GRID setMaxShowCount %ld", count);
     %orig(count);
 }
 
