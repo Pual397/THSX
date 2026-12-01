@@ -49,6 +49,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 @property (nonatomic, strong) UIViewController *gridVC;
 @property (nonatomic, strong) UIView *dimView;
 @property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *tabCatcher;
 @property (nonatomic, assign) BOOL closing;
 @end
 
@@ -74,6 +75,13 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
     self.card.clipsToBounds = YES;
     [self.view addSubview:self.card];
+
+    // 底栏区域：透明拦截层，点一下就关浮窗（不遮挡、不变暗，只是把点击用来关闭）
+    self.tabCatcher = [[UIView alloc] initWithFrame:CGRectZero];
+    self.tabCatcher.backgroundColor = [UIColor clearColor];
+    UITapGestureRecognizer *tabTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
+    [self.tabCatcher addGestureRecognizer:tabTap];
+    [self.view addSubview:self.tabCatcher];
 
     // 拖拽把手
     UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 40, 4)];
@@ -134,9 +142,11 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     CGFloat tabH = [THSXTools tabBarHeight];
     if (tabH <= 0) tabH = 83;
 
-    // 遮罩只盖到工具栏上方，底栏保持可点
+    // 遮罩只盖到工具栏上方，底栏保留本色
     self.dimView.frame = CGRectMake(0, 0, W, H - tabH);
     self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    self.tabCatcher.frame = CGRectMake(0, H - tabH, W, tabH);
+    [self.view bringSubviewToFront:self.tabCatcher];
 
     CGFloat maxCardH = H - tabH - 16 - 56;   // 顶部至少留 56pt
 
