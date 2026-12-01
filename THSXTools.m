@@ -156,7 +156,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
 /// 宫格改成 4 列 + 放大，并把 cell 内容整体放大一点
 - (void)styleGrid {
-    [THSXTools applySheetStyleToGridVC:self.gridVC];
+    [THSXTools applySheetStyleToGridVC:self.gridVC force:YES];
 }
 
 @end
@@ -170,6 +170,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 + (void)buildSheetWindow;
 + (void)installGridLayoutHook;
 + (void)applySheetStyleToGridVC:(UIViewController *)vc;
++ (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force;
 + (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;+ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
 + (NSString *)titleOfTabItemView:(UIView *)view;
 + (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth;
@@ -529,6 +530,12 @@ static long THSXAppInfoDicCount(void) {
             host.card.transform = CGAffineTransformIdentity;
         } completion:nil];
 
+        // 布局完成后再补两次样式（防止首帧时 cell 还没创建）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [host styleGrid]; });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.1 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{ [host styleGrid]; });
+
         UICollectionView *cv = host.gridVC ? THSXFirstCollectionView(host.gridVC.view, 0) : nil;
         NSInteger items = cv ? THSXItemCount(cv) : -1;
         [THSXDiag event:@"TOOLS 浮窗已打开（gridVC=%@ items=%ld 我的应用=%ld）",
@@ -602,9 +609,15 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
 }
 
 + (void)applySheetStyleToGridVC:(UIViewController *)vc {
+    [self applySheetStyleToGridVC:vc force:NO];
+}
+
++ (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force {
     if (!vc || !vc.isViewLoaded) return;
-    UIWindow *win = vc.view.window;
-    if (!win || win.tag != 0x7B5D0003) return;   // 只改浮窗里的宫格
+    if (!force) {
+        UIWindow *win = vc.view.window;
+        if (!win || win.tag != 0x7B5D0003) return;   // 只改浮窗里的宫格
+    }
 
     UICollectionView *cv = THSXFirstCollectionView(vc.view, 0);
     if (!cv || ![cv.collectionViewLayout isKindOfClass:[UICollectionViewFlowLayout class]]) return;
@@ -620,10 +633,15 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
         [flow invalidateLayout];
         THSXLog(@"TOOLS 浮窗宫格 itemSize=%.0fx88 items=%ld", itemW, (long)THSXItemCount(cv));
     }
+    NSUInteger scaled = 0;
     for (UICollectionViewCell *cell in cv.visibleCells) {
         if (CGAffineTransformEqualToTransform(cell.contentView.transform, CGAffineTransformIdentity)) {
             cell.contentView.transform = CGAffineTransformMakeScale(1.22, 1.22);
+            scaled++;
         }
+    }
+    if (scaled) {
+        THSXLog(@"TOOLS 宫格 cell 放大 %lu 个", (unsigned long)scaled);
     }
 }
 
