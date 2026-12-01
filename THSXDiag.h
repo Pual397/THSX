@@ -6,7 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
-#define THSX_VERSION @"1.2.2"
+#define THSX_VERSION @"1.2.3"
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级

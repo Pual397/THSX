@@ -14,6 +14,12 @@ static __weak UIView *gGestureView = nil;
 static UIViewController *gWarmHomeVC = nil;
 static dispatch_source_t gWatchTimer = nil;
 
+#pragma mark - 前置声明（宿主 VC 里要用）
+
+@interface THSXTools (SheetStyle)
++ (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force;
+@end
+
 #pragma mark - 小工具
 
 static UICollectionView *THSXFirstCollectionView(UIView *root, NSInteger depth) {
