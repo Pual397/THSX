@@ -419,6 +419,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
                        dispatch_get_main_queue(), ^{
             [THSXHome startWatching];
             [THSXTools startWatching];
+            [THSXTools warmUpHomeData];
         });
     }
 }

@@ -17,4 +17,7 @@
 /// 启动低频看护：保证底栏长按手势始终装得上
 + (void)startWatching;
 
+/// 后台预热首页 VC，把"我的应用"数据灌进 HXFeedAppCloudCacheManager
++ (void)warmUpHomeData;
+
 @end

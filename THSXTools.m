@@ -10,6 +10,7 @@ static UIWindow *gToolsWindow = nil;
 static UIViewController *gSheetHost = nil;
 static UIView *gSheetView = nil;
 static __weak UIView *gGestureView = nil;
+static UIViewController *gWarmHomeVC = nil;
 static dispatch_source_t gWatchTimer = nil;
 
 #pragma mark - 小工具
@@ -141,6 +142,8 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
 @interface THSXTools ()
 @property (nonatomic, assign) BOOL animating;
++ (BOOL)warmUpHomeDataNow;
++ (void)buildSheetWindow;
 @end
 
 @implementation THSXTools
@@ -170,6 +173,75 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     id (*initFn)(id, SEL, unsigned long) = (id (*)(id, SEL, unsigned long))objc_msgSend;
     // 1 = 已登录用户，和 App 自己创建时传的值一致
     return initFn(obj, sel, 1);
+}
+
+#pragma mark 数据预热
+
+static long THSXCachedAppCount(void) {
+    Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (!cls) return -1;
+    id mgr = [cls performSelector:NSSelectorFromString(@"sharedInstance")];
+    if (!mgr) return -1;
+    id arr = [mgr valueForKey:@"myAppArr"];
+    return [arr isKindOfClass:[NSArray class]] ? (long)[arr count] : -1;
+}
+
++ (void)logCacheState {
+    Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (!cls) {
+        THSXLog(@"TOOLS 没有 HXFeedAppCloudCacheManager");
+        return;
+    }
+    id mgr = [cls performSelector:NSSelectorFromString(@"sharedInstance")];
+    if (!mgr) return;
+    long maxGrid = 0;
+    SEL selMax = NSSelectorFromString(@"maxGridCount");
+    if ([mgr respondsToSelector:selMax]) {
+        long (*fn)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+        maxGrid = fn(mgr, selMax);
+    }
+    id arr = [mgr valueForKey:@"myAppArr"];
+    id show = [mgr valueForKey:@"myAppShowArr"];
+    THSXLog(@"TOOLS 缓存 maxGridCount=%ld myAppArr=%ld myAppShowArr=%ld",
+            maxGrid,
+            (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1),
+            (long)([show isKindOfClass:[NSArray class]] ? [show count] : -1));
+}
+
+/// 同步预热：把首页 VC 建出来（不显示），触发 App 自己的"我的应用"加载
++ (BOOL)warmUpHomeDataNow {
+    if (gWarmHomeVC) return YES;
+    Class cls = NSClassFromString(@"_TtC13HXAMFrontPage38HXHomePageRegisteredUserViewController");
+    if (!cls) {
+        THSXLog(@"TOOLS 找不到首页 VC，无法预热");
+        return NO;
+    }
+    id (*allocFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id obj = allocFn((id)cls, @selector(alloc));
+    SEL sel = @selector(init);
+    if (![obj respondsToSelector:sel]) {
+        THSXLog(@"TOOLS 首页 VC 不响应 init");
+        return NO;
+    }
+    UIViewController *vc = ((id (*)(id, SEL))objc_msgSend)(obj, sel);
+    if (!vc) return NO;
+
+    CGRect screen = [UIScreen mainScreen].bounds;
+    vc.view.frame = screen;
+    [vc.view layoutIfNeeded];
+    if ([vc respondsToSelector:@selector(viewWillAppear:)]) {
+        [vc viewWillAppear:NO];
+    }
+    gWarmHomeVC = vc;
+    THSXLog(@"TOOLS 首页已预热 %@ 我的应用=%ld", THSXNameOf(vc), THSXCachedAppCount());
+    [self logCacheState];
+    return YES;
+}
+
++ (void)warmUpHomeData {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self warmUpHomeDataNow];
+    });
 }
 
 #pragma mark 长按手势
@@ -222,6 +294,25 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 + (void)show {
     dispatch_async(dispatch_get_main_queue(), ^{
         if (gToolsWindow) return;
+        BOOL warmed = NO;
+        if (THSXCachedAppCount() <= 1 && !gWarmHomeVC) {
+            warmed = [self warmUpHomeDataNow];
+        }
+        if (warmed) {
+            // 刚预热完，给 App 的加载回调留一点时间再建宫格
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self buildSheetWindow];
+            });
+        } else {
+            [self buildSheetWindow];
+        }
+    });
+}
+
++ (void)buildSheetWindow {
+    if (gToolsWindow) return;
+    {
         UIWindow *key = [THSXDiag keyWindow];
         if (!key) {
             THSXLog(@"TOOLS 没拿到 keyWindow，无法呼出");
@@ -254,8 +345,14 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
             host.card.transform = CGAffineTransformIdentity;
         } completion:nil];
 
-        [THSXDiag event:@"TOOLS 浮窗已打开（gridVC=%@）", THSXNameOf(host.gridVC)];
-    });
+        UICollectionView *cv = host.gridVC ? THSXFirstCollectionView(host.gridVC.view, 0) : nil;
+        NSInteger items = cv ? THSXItemCount(cv) : -1;
+        [THSXDiag event:@"TOOLS 浮窗已打开（gridVC=%@ items=%ld 我的应用=%ld）",
+         THSXNameOf(host.gridVC), (long)items, THSXCachedAppCount()];
+        if (items <= 1) {
+            THSXLog(@"TOOLS 宫格数据不足（items=%ld），App 的'我的应用'可能还没加载", (long)items);
+        }
+    }
 }
 
 + (void)hide {
