@@ -1,0 +1,46 @@
+name: Build THSX deb (roothide)
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build (roothide)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Theos (roothide)
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-src: https://github.com/roothide/theos
+
+      - name: Build roothide package
+        run: |
+          set -o pipefail
+          make clean package FINALPACKAGE=1 SCHEME=roothide 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          echo "===== error lines ====="
+          grep -n -E "error:|error " build.log || true
+          echo "===== tail 300 ====="
+          tail -n 300 build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log
+          path: build.log
+
+      - name: Upload deb
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: THSX-roothide
+          path: packages/*.deb
+          if-no-files-found: error

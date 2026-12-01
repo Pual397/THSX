@@ -1,0 +1,10 @@
+Package: com.ds.thsx
+Name: THSX
+Version: 0.1.0
+Description: 同花顺至尊版 界面诊断/裁剪（App 内悬浮按钮抓视图层级、导出类结构）
+Section: Tweaks
+Depends: firmware (>= 14.0), mobilesubstrate
+Priority: optional
+Maintainer: deepseek
+Author: deepseek
+Architecture: iphoneos-arm64

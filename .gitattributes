@@ -1,0 +1,6 @@
+# 统一换行，避免 Windows 上编出来的 Makefile / shell 脚本带 CRLF
+* text=auto eol=lf
+
+*.deb binary
+*.png binary
+*.jpg binary
