@@ -40,23 +40,9 @@ static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger d
 #pragma mark - 行情页清理
 
 + (void)cleanView:(UIView *)view {
-    if (!view) return;
-    NSString *name = THSXNameOf(view);
-
-    // 快捷入口那一排（选股 / 打新日历 / ETF基金 / 同花顺热榜 / 大盘回顾 / 北交所）
-    // 只认 DSLRender.ShortcutsList，绝不按文本猜卡片，避免误伤大盘卡片
-    if ([name containsString:@"ShortcutsList"]) {
-        UIView *card = THSXAncestorNamed(view, @"CardContainer");
-        if (card && !card.hidden) {
-            card.hidden = YES;
-            gHiddenCards++;
-            THSXLog(@"HQ 隐藏快捷入口那一排（card=%@ h=%.0f）", THSXNameOf(card), card.frame.size.height);
-        }
-    }
-
-    for (UIView *sub in view.subviews) {
-        [self cleanView:sub];
-    }
+    // 目前不做任何隐藏：之前按 ShortcutsList / 文本定位都会误伤（板块掘金 / 大盘卡片）。
+    // 等拿到"行情页卡片清单"确认目标节点后，再按精确规则实现。
+    (void)view;
 }
 
 + (void)cleanNow {

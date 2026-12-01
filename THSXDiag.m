@@ -207,6 +207,51 @@ NSString *THSXMethodSignature(BOOL isClassMethod, const char *selName, const cha
     return sig;
 }
 
+#pragma mark 行情 DSL 卡片清单
+
+static void THSXCollectCards(UIView *view, NSMutableArray<UIView *> *out, NSInteger depth) {
+    if (!view || depth > 40 || out.count > 60) return;
+    if ([THSXNameOf(view) containsString:@"CardContainer"]) [out addObject:view];
+    for (UIView *sub in view.subviews) THSXCollectCards(sub, out, depth + 1);
+}
+
+static void THSXCollectCardTexts(UIView *view, NSMutableArray<NSString *> *out, NSInteger depth, NSInteger limit) {
+    if (!view || depth > 8 || out.count >= limit) return;
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)view).text;
+        if (t.length && ![(NSArray *)out containsObject:t]) [out addObject:THSTruncate(t, 40)];
+    }
+    for (UIView *sub in view.subviews) THSXCollectCardTexts(sub, out, depth + 1, limit);
+}
+
+static NSString *THSXDumpIvars(id obj, NSInteger maxItems) {
+    if (!obj) return @"(nil)";
+    NSMutableString *sb = [NSMutableString string];
+    unsigned int count = 0;
+    Ivar *ivars = class_copyIvarList([obj class], &count);
+    for (unsigned int i = 0; i < count && i < (unsigned int)maxItems; i++) {
+        const char *name = ivar_getName(ivars[i]);
+        if (!name) continue;
+        NSString *key = [NSString stringWithUTF8String:name];
+        id value = nil;
+        @try { value = [obj valueForKey:key]; } @catch (NSException *e) { value = nil; }
+        NSString *desc = @"nil";
+        if ([value isKindOfClass:[NSString class]]) {
+            desc = [NSString stringWithFormat:@"\"%@\"", THSTruncate(value, 120)];
+        } else if ([value isKindOfClass:[NSArray class]]) {
+            desc = [NSString stringWithFormat:@"NSArray(%lu)", (unsigned long)[(NSArray *)value count]];
+        } else if ([value isKindOfClass:[NSDictionary class]]) {
+            desc = [NSString stringWithFormat:@"NSDictionary(%lu)", (unsigned long)[(NSDictionary *)value count]];
+        } else if (value) {
+            desc = THSXNameOf(value);
+        }
+        [sb appendFormat:@"    %@ = %@\n", key, desc];
+    }
+    if (ivars) free(ivars);
+    return sb;
+}
+
+
 #pragma mark - THSXDiag
 
 @implementation THSXDiag
@@ -578,6 +623,10 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
         return sb;
     }
 
+    // 行情/DSL 卡片清单（放在视图层级之前，避免被 1800 行预算截断）
+    [sb appendString:[self dslCardsText]];
+    [sb appendString:@"\n"];
+
     // 全量视图层级
     [sb appendString:@"--- 视图层级（每层最多 60 个子视图，最多 1800 行）---\n"];
     NSInteger budget = 1800;
@@ -682,6 +731,52 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
     }
 
     if (classes) free(classes);
+    return sb;
+}
+
++ (NSString *)dslCardsText {
+    NSMutableString *sb = [NSMutableString string];
+    UIWindow *key = [self keyWindow];
+    if (!key) return @"（没有 keyWindow）\n";
+
+    // 1) 卡片清单：每个 CardContainer 的位置/高度/文本
+    NSMutableArray<UIView *> *cards = [NSMutableArray array];
+    THSXCollectCards(key, cards, 0);
+    [sb appendFormat:@"--- DSL 卡片清单（%lu 个）---\n", (unsigned long)cards.count];
+    for (NSUInteger i = 0; i < cards.count; i++) {
+        UIView *card = cards[i];
+        [sb appendFormat:@"[%lu] %@ frame=[%.0f,%.0f %.0fx%.0f] hidden=%d\n",
+         (unsigned long)i, THSXNameOf(card),
+         card.frame.origin.x, card.frame.origin.y,
+         card.frame.size.width, card.frame.size.height, (int)card.hidden];
+        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        THSXCollectCardTexts(card, texts, 0, 8);
+        if (texts.count) {
+            [sb appendFormat:@"      文本=%@\n", [texts componentsJoinedByString:@" | "]];
+        }
+        NSMutableArray<NSString *> *kids = [NSMutableArray array];
+        for (UIView *sub in card.subviews) [kids addObject:THSXNameOf(sub)];
+        if (kids.count) [sb appendFormat:@"      子视图=%@\n", [kids componentsJoinedByString:@", "]];
+    }
+
+    // 2) DSL 页面 VC 的数据对象
+    NSMutableArray<UIViewController *> *vcs = [NSMutableArray array];
+    [self collectViewControllers:key.rootViewController into:vcs depth:0];
+    for (UIViewController *vc in vcs) {
+        NSString *name = THSXNameOf(vc);
+        if (![name containsString:@"DSLViewController"] && ![name containsString:@"DSLPage"]) continue;
+        [sb appendFormat:@"\n--- DSL 页面 VC: %@ ---\n", name];
+        id page = nil;
+        @try { page = [vc valueForKey:@"dslPage"]; } @catch (NSException *e) {}
+        [sb appendFormat:@"  dslPage = %@\n", page ? THSXNameOf(page) : @"nil"];
+        if (page) {
+            id vm = nil;
+            @try { vm = [page valueForKey:@"viewModel"]; } @catch (NSException *e) {}
+            [sb appendFormat:@"  viewModel = %@\n", vm ? THSXNameOf(vm) : @"nil"];
+            if (vm) [sb appendString:THSXDumpIvars(vm, 20)];
+        }
+        break;
+    }
     return sb;
 }
 
