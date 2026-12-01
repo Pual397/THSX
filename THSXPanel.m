@@ -116,6 +116,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)rowsPlus;
 - (void)applyHome;
 - (void)showTools;
+- (void)showToolsDiagnose;
 - (void)refreshHomeButtons;
 @end
 
@@ -157,7 +158,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
     self.row2 = @[
         [self button:@"工具浮窗" action:@selector(showTools)],
-        [self button:@"首页✓" action:@selector(toggleHome)],
+        [self button:@"工具诊断" action:@selector(showToolsDiagnose)],
         [self button:@"行数-" action:@selector(rowsMinus)],
         [self button:@"行数+" action:@selector(rowsPlus)],
     ];
@@ -192,9 +193,9 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.textView.textContainerInset = UIEdgeInsetsMake(6, 6, 6, 6);
     self.textView.layer.cornerRadius = 8;
     self.textView.text = @"抓取后会生成 txt 文件并自动弹出分享菜单（可 AirDrop / 存到「文件」/ 发微信）。\n"
-                          "「抓现场」全量层级；「底栏诊断」只导 TabBarControllerEx 状态；「只抓底栏」只导底栏相关。\n"
-                          "工具浮窗：长按底栏（行情/自选/交易）即可呼出工具宫格；也可点第二行「工具浮窗」。\n"
-                          "长按悬浮球 = 直接抓全量并分享。文件在 App 的 Documents/THSX/ 目录。";
+                          "「工具浮窗」= 直接弹工具宫格；「工具诊断」= 一次性打印宫格数据链所有关键字段（排障用）。\n"
+                          "长按底栏『行情』0.4 秒同样可以呼出工具浮窗。\n"
+                          "长按悬浮球 = 抓全量现场。文件在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -354,9 +355,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
 - (void)refreshHomeButtons {
     BOOL on = [THSXHome enabled];
-    NSString *title = [NSString stringWithFormat:@"首页%@·%ld行", on ? @"✓" : @"✗", (long)[THSXHome rows]];
-    if (self.row2.count > 1) [self.row2[1] setTitle:title forState:UIControlStateNormal];
-    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 长按底栏呼出工具浮窗",
+    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 长按行情呼出工具浮窗",
                              on ? @"开" : @"关", (long)[THSXHome rows]];
 }
 
@@ -388,6 +387,17 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)showTools {
     [[THSXPanel shared] hidePanel];
     [THSXTools show];
+}
+
+- (void)showToolsDiagnose {
+    NSString *text = [THSXTools diagnoseText];
+    NSString *path = [THSXDiag saveAndCopy:text name:@"tools-diag"];
+    self.textView.text = text;
+    self.lastCapturePath = path;
+    self.statusLabel.text = [NSString stringWithFormat:@"工具诊断 %lu 字符 · %@",
+                             (unsigned long)text.length, path.lastPathComponent];
+    [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
 }
 
 - (void)clearEvents {

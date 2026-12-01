@@ -20,4 +20,7 @@
 /// 后台预热首页 VC，把"我的应用"数据灌进 HXFeedAppCloudCacheManager
 + (void)warmUpHomeData;
 
+/// 工具浮窗/宫格数据链诊断（一次性打印所有关键字段）
++ (NSString *)diagnoseText;
+
 @end

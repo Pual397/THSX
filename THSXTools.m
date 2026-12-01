@@ -488,4 +488,130 @@ static long THSXCachedAppCount(void) {
     });
 }
 
+#pragma mark - 诊断
+
+static NSString *THSXDescribeValue(id value) {
+    if (!value) return @"nil";
+    if ([value isKindOfClass:[NSArray class]]) {
+        return [NSString stringWithFormat:@"NSArray(%lu)", (unsigned long)[(NSArray *)value count]];
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        return [NSString stringWithFormat:@"NSDictionary(%lu)", (unsigned long)[(NSDictionary *)value count]];
+    }
+    if ([value isKindOfClass:[NSString class]]) {
+        NSString *s = (NSString *)value;
+        NSString *cut = s.length > 40 ? [[s substringToIndex:40] stringByAppendingString:@"…"] : s;
+        return [NSString stringWithFormat:@"\"%@\"", cut];
+    }
+    if ([value isKindOfClass:[NSNumber class]]) {
+        return [(NSNumber *)value stringValue];
+    }
+    return THSXNameOf(value);
+}
+
++ (NSString *)diagnoseText {
+    NSMutableString *sb = [NSMutableString string];
+
+    [sb appendString:@"=== 工具浮窗/宫格 数据链诊断 ===\n"];
+
+    Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    [sb appendFormat:@"HXFeedAppCloudCacheManager: %@\n", cls ? @"存在" : @"不存在"];
+    id mgr = nil;
+    if (cls) {
+        SEL selShared = NSSelectorFromString(@"sharedInstance");
+        if ([cls respondsToSelector:selShared]) {
+            id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+            mgr = fn((id)cls, selShared);
+        }
+        [sb appendFormat:@"  sharedInstance = %@\n", mgr ? @"有" : @"nil"];
+    }
+    if (mgr) {
+        NSArray<NSString *> *keys = @[
+            @"maxGridCount", @"dataType",
+            @"myAppArr", @"defaultMyAppArr", @"myAppShowArr",
+            @"recentUsingAppArr", @"recommendAppArr", @"defaultRecentUsingAppArr",
+            @"appListArr", @"appIdInfoDic",
+            @"confAllAppInfoArray", @"confDefaultAppInfoArray",
+            @"confRecommendAppInfoArray", @"confRecentAppInfoArray",
+            @"confModel", @"feedModel", @"defaultModel",
+        ];
+        for (NSString *k in keys) {
+            id v = nil;
+            @try { v = [mgr valueForKey:k]; } @catch (NSException *e) { v = nil; }
+            [sb appendFormat:@"  %@ = %@\n", k, THSXDescribeValue(v)];
+        }
+    }
+
+    if (mgr) {
+        SEL sel1 = NSSelectorFromString(@"getMyShowAppArr");
+        if ([mgr respondsToSelector:sel1]) {
+            id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+            @try {
+                id arr = fn(mgr, sel1);
+                [sb appendFormat:@"getMyShowAppArr() = %@\n", THSXDescribeValue(arr)];
+            } @catch (NSException *e) {
+                [sb appendFormat:@"getMyShowAppArr() 抛异常: %@\n", e.reason];
+            }
+        } else {
+            [sb appendString:@"getMyShowAppArr: 无此方法\n"];
+        }
+
+        SEL sel2 = NSSelectorFromString(@"getInfosWithSurveyVersionCheck");
+        if ([mgr respondsToSelector:sel2]) {
+            id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+            @try {
+                id arr = fn(mgr, sel2);
+                [sb appendFormat:@"getInfosWithSurveyVersionCheck() = %@\n", THSXDescribeValue(arr)];
+                if ([arr isKindOfClass:[NSArray class]]) {
+                    NSUInteger n = [(NSArray *)arr count];
+                    for (NSUInteger i = 0; i < n && i < 30; i++) {
+                        id info = [(NSArray *)arr objectAtIndex:i];
+                        NSString *title = nil;
+                        @try { title = [info valueForKey:@"title"]; } @catch (NSException *e) {}
+                        if (![title isKindOfClass:[NSString class]]) {
+                            @try { title = [info valueForKey:@"appName"]; } @catch (NSException *e) {}
+                        }
+                        [sb appendFormat:@"    [%lu] %@ %@\n", (unsigned long)i, THSXNameOf(info),
+                         [title isKindOfClass:[NSString class]] ? title : @""];
+                    }
+                }
+            } @catch (NSException *e) {
+                [sb appendFormat:@"getInfosWithSurveyVersionCheck() 抛异常: %@\n", e.reason];
+            }
+        }
+
+        SEL sel3 = NSSelectorFromString(@"getAllConfigAppListArray");
+        if ([mgr respondsToSelector:sel3]) {
+            id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+            @try {
+                id arr = fn(mgr, sel3);
+                [sb appendFormat:@"getAllConfigAppListArray() = %@\n", THSXDescribeValue(arr)];
+            } @catch (NSException *e) {
+                [sb appendFormat:@"getAllConfigAppListArray() 抛异常: %@\n", e.reason];
+            }
+        }
+    }
+
+    UIViewController *probe = [self makeGridVC];
+    if (probe) {
+        probe.view.frame = CGRectMake(0, 0, 430, 70 * 4);
+        [probe.view layoutIfNeeded];
+        UICollectionView *cv = THSXFirstCollectionView(probe.view, 0);
+        [sb appendFormat:@"探针宫格: vc=%@ collectionView=%@ items=%ld\n",
+         THSXNameOf(probe), cv ? @"有" : @"无", cv ? (long)THSXItemCount(cv) : -1];
+        id vm = nil;
+        @try { vm = [probe valueForKey:@"viewModel"]; } @catch (NSException *e) {}
+        if (vm) {
+            id models = nil;
+            @try { models = [vm valueForKey:@"models"]; } @catch (NSException *e) {}
+            [sb appendFormat:@"   viewModel=%@ models=%@\n", THSXNameOf(vm), THSXDescribeValue(models)];
+        }
+    } else {
+        [sb appendString:@"探针宫格: 创建失败\n"];
+    }
+
+    [sb appendFormat:@"预热首页 VC = %@\n", gWarmHomeVC ? THSXNameOf(gWarmHomeVC) : @"nil"];
+    return sb;
+}
+
 @end
