@@ -245,6 +245,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
         gToolsWindow = win;
         gSheetHost = host;
+        (void)host.view;          // 强制触发 viewDidLoad，card 才有值
         gSheetView = host.card;
 
         // 从屏幕底部滑上来
