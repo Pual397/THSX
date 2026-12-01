@@ -3,3 +3,4 @@ packages/
 *.deb
 build.log
 _ci/
+_ci*/
