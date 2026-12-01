@@ -5,6 +5,7 @@
 #import "THSXTools.h"
 #import "THSXDiag.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
 
 static UIWindow *gToolsWindow = nil;
 static UIViewController *gSheetHost = nil;
@@ -155,29 +156,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
 /// 宫格改成 4 列 + 放大，并把 cell 内容整体放大一点
 - (void)styleGrid {
-    if (_styling) return;
-    UICollectionView *cv = THSXFirstCollectionView(self.gridVC.view, 0);
-    if (!cv || ![cv.collectionViewLayout isKindOfClass:[UICollectionViewFlowLayout class]]) return;
-    CGFloat w = cv.bounds.size.width;
-    if (w < 10) return;
-
-    UICollectionViewFlowLayout *flow = (UICollectionViewFlowLayout *)cv.collectionViewLayout;
-    CGFloat itemW = w / 4.0;
-    if (fabs(flow.itemSize.width - itemW) > 0.5 || fabs(flow.itemSize.height - 88) > 0.5) {
-        _styling = YES;
-        flow.itemSize = CGSizeMake(itemW, 88);
-        flow.minimumInteritemSpacing = 0;
-        flow.minimumLineSpacing = 4;
-        [flow invalidateLayout];
-        [cv reloadData];
-        [cv layoutIfNeeded];
-        _styling = NO;
-    }
-    for (UICollectionViewCell *cell in cv.visibleCells) {
-        if (CGAffineTransformEqualToTransform(cell.contentView.transform, CGAffineTransformIdentity)) {
-            cell.contentView.transform = CGAffineTransformMakeScale(1.22, 1.22);
-        }
-    }
+    [THSXTools applySheetStyleToGridVC:self.gridVC];
 }
 
 @end
@@ -189,6 +168,8 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 + (BOOL)warmUpHomeDataNow;
 + (BOOL)loadLocalProfile;
 + (void)buildSheetWindow;
++ (void)installGridLayoutHook;
++ (void)applySheetStyleToGridVC:(UIViewController *)vc;
 + (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;+ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
 + (NSString *)titleOfTabItemView:(UIView *)view;
 + (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth;
@@ -514,6 +495,7 @@ static long THSXAppInfoDicCount(void) {
 
 + (void)buildSheetWindow {
     if (gToolsWindow) return;
+    [self installGridLayoutHook];
     {
         UIWindow *key = [THSXDiag keyWindow];
         if (!key) {
@@ -586,8 +568,63 @@ static long THSXAppInfoDicCount(void) {
                 [self ensureGestureInstalled];
             });
             dispatch_resume(gWatchTimer);
+            [self installGridLayoutHook];
         });
     });
+}
+
+#pragma mark - 浮窗宫格样式（4 列 + 放大）
+
+static IMP gOrigGridLayoutIMP = NULL;
+
+static void THSXGridLayoutHook(id self, SEL _cmd) {
+    if (gOrigGridLayoutIMP) ((void (*)(id, SEL))gOrigGridLayoutIMP)(self, _cmd);
+    [THSXTools applySheetStyleToGridVC:(UIViewController *)self];
+}
+
++ (void)installGridLayoutHook {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = NSClassFromString(@"_TtC6HXGrid28HXHomePageGridViewController");
+        if (!cls) {
+            THSXLog(@"TOOLS 没有宫格 VC 类，无法 hook 布局");
+            return;
+        }
+        Method m = class_getInstanceMethod(cls, @selector(viewDidLayoutSubviews));
+        if (!m) {
+            THSXLog(@"TOOLS 宫格 VC 没有 viewDidLayoutSubviews");
+            return;
+        }
+        gOrigGridLayoutIMP = method_getImplementation(m);
+        method_setImplementation(m, (IMP)THSXGridLayoutHook);
+        THSXLog(@"TOOLS 已 hook 宫格 VC 的 viewDidLayoutSubviews");
+    });
+}
+
++ (void)applySheetStyleToGridVC:(UIViewController *)vc {
+    if (!vc || !vc.isViewLoaded) return;
+    UIWindow *win = vc.view.window;
+    if (!win || win.tag != 0x7B5D0003) return;   // 只改浮窗里的宫格
+
+    UICollectionView *cv = THSXFirstCollectionView(vc.view, 0);
+    if (!cv || ![cv.collectionViewLayout isKindOfClass:[UICollectionViewFlowLayout class]]) return;
+    CGFloat w = cv.bounds.size.width;
+    if (w < 10) return;
+
+    UICollectionViewFlowLayout *flow = (UICollectionViewFlowLayout *)cv.collectionViewLayout;
+    CGFloat itemW = w / 4.0;
+    if (fabs(flow.itemSize.width - itemW) > 0.5 || fabs(flow.itemSize.height - 88) > 0.5) {
+        flow.itemSize = CGSizeMake(itemW, 88);
+        flow.minimumInteritemSpacing = 0;
+        flow.minimumLineSpacing = 4;
+        [flow invalidateLayout];
+        THSXLog(@"TOOLS 浮窗宫格 itemSize=%.0fx88 items=%ld", itemW, (long)THSXItemCount(cv));
+    }
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (CGAffineTransformEqualToTransform(cell.contentView.transform, CGAffineTransformIdentity)) {
+            cell.contentView.transform = CGAffineTransformMakeScale(1.22, 1.22);
+        }
+    }
 }
 
 #pragma mark - 诊断
