@@ -671,6 +671,137 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
     return sb;
 }
 
+#pragma mark 底栏专项
+
+static BOOL THSXBoolMsg(id obj, NSString *selName) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return NO;
+    BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+    return fn(obj, s);
+}
+
+static id THSXObjMsg(id obj, NSString *selName) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return nil;
+    id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    return fn(obj, s);
+}
+
+static long THSXLongMsg(id obj, NSString *selName) {
+    SEL s = NSSelectorFromString(selName);
+    if (!obj || ![obj respondsToSelector:s]) return 0;
+    long (*fn)(id, SEL) = (long (*)(id, SEL))objc_msgSend;
+    return fn(obj, s);
+}
+
++ (NSString *)tabBarReport {
+    NSMutableString *sb = [NSMutableString string];
+    [sb appendFormat:@"=== 底栏专项 v%@ ===\n", THSX_VERSION];
+    [sb appendFormat:@"app=%@\n", [NSBundle mainBundle].bundleIdentifier ?: @"?"];
+
+    NSMutableArray<UIViewController *> *vcs = [NSMutableArray array];
+    for (UIWindow *w in [self appWindows]) {
+        [self collectViewControllers:w.rootViewController into:vcs depth:0];
+    }
+
+    Class exClass = NSClassFromString(@"TabBarControllerEx");
+    NSMutableArray *controllers = [NSMutableArray array];
+    for (UIViewController *vc in vcs) {
+        if (exClass && [vc isKindOfClass:exClass]) {
+            if (![controllers containsObject:vc]) [controllers addObject:vc];
+        } else if ([vc isKindOfClass:[UITabBarController class]]) {
+            if (![controllers containsObject:vc]) [controllers addObject:vc];
+        }
+    }
+
+    [sb appendFormat:@"视图里发现的 tab controller：%lu（TabBarControllerEx 存在=%d）\n\n",
+     (unsigned long)controllers.count, exClass != nil];
+
+    if (controllers.count == 0) {
+        [sb appendString:@"没找到 tab controller。当前 VC 链：\n"];
+        for (UIViewController *vc in vcs) {
+            [sb appendFormat:@"- %@\n", THSXNameOf(vc)];
+        }
+        return sb;
+    }
+
+    for (id tc in controllers) {
+        [sb appendFormat:@"## %@\n", THSXNameOf(tc)];
+        [sb appendFormat:@"   hx_customTabBarActive = %d\n", THSXBoolMsg(tc, @"hx_customTabBarActive")];
+        [sb appendFormat:@"   tabBarShowMode = %ld\n", THSXLongMsg(tc, @"tabBarShowMode")];
+
+        NSArray *list = [tc viewControllers];
+        [sb appendFormat:@"   viewControllers = %lu\n", (unsigned long)list.count];
+        for (NSUInteger i = 0; i < list.count; i++) {
+            UIViewController *c = list[i];
+            UITabBarItem *item = c.tabBarItem;
+            NSString *title = nil;
+            if ([c isKindOfClass:[UINavigationController class]]) {
+                title = ((UINavigationController *)c).topViewController.title;
+            }
+            [sb appendFormat:@"     [%lu] %@  vc.title=\"%@\"  item=%@ title=\"%@\" tag=%ld enabled=%d\n",
+             (unsigned long)i, THSXNameOf(c),
+             THSTruncate(c.title ?: @"", 30),
+             THSXNameOf(item),
+             THSTruncate(item.title ?: @"", 30),
+             (long)item.tag, (int)item.isEnabled];
+            if (title.length) [sb appendFormat:@"          nav.top.title=\"%@\"\n", THSTruncate(title, 30)];
+        }
+
+        NSArray *items = [tc respondsToSelector:NSSelectorFromString(@"getItems")]
+            ? THSXObjMsg(tc, @"getItems") : nil;
+        if (items) {
+            [sb appendFormat:@"   getItems = %lu\n", (unsigned long)items.count];
+            for (NSUInteger i = 0; i < items.count; i++) {
+                id it = items[i];
+                NSString *t = [it isKindOfClass:[UITabBarItem class]] ? ((UITabBarItem *)it).title : @"";
+                [sb appendFormat:@"     item[%lu] %@ title=\"%@\"\n",
+                 (unsigned long)i, THSXNameOf(it), THSTruncate(t ?: @"", 30)];
+            }
+        } else {
+            [sb appendString:@"   getItems：不可用\n"];
+        }
+
+        NSArray *biz = THSXObjMsg(tc, @"hxBusinessTabs");
+        if (biz) {
+            [sb appendFormat:@"   hxBusinessTabs = %lu\n", (unsigned long)biz.count];
+            for (NSUInteger i = 0; i < biz.count && i < 20; i++) {
+                [sb appendFormat:@"     biz[%lu] %@\n", (unsigned long)i, THSXNameOf(biz[i])];
+            }
+        }
+
+        UIView *tabView = THSXObjMsg(tc, @"tabView");
+        UIView *customBar = THSXObjMsg(tc, @"hxCustomTabBar");
+        [sb appendFormat:@"   _tabView = %@  frame=[%.1f,%.1f %.1fx%.1f]  subviews=%lu\n",
+         THSXNameOf(tabView), tabView.frame.origin.x, tabView.frame.origin.y,
+         tabView.frame.size.width, tabView.frame.size.height, (unsigned long)tabView.subviews.count];
+        [sb appendFormat:@"   _hxCustomTabBar = %@  frame=[%.1f,%.1f %.1fx%.1f]  subviews=%lu\n",
+         THSXNameOf(customBar), customBar.frame.origin.x, customBar.frame.origin.y,
+         customBar.frame.size.width, customBar.frame.size.height, (unsigned long)customBar.subviews.count];
+
+        UITabBar *bar = [tc tabBar];
+        [sb appendFormat:@"   UITabBar=%@ frame=[%.1f,%.1f %.1fx%.1f] hidden=%d items=%lu\n",
+         THSXNameOf(bar), bar.frame.origin.x, bar.frame.origin.y,
+         bar.frame.size.width, bar.frame.size.height, (int)bar.hidden,
+         (unsigned long)bar.items.count];
+
+        NSInteger budget = 600;
+        if (tabView) {
+            [sb appendString:@"\n   --- _tabView 子树 ---\n"];
+            THSXDumpView(tabView, 1, 6, sb, &budget, 40);
+        }
+        if (customBar) {
+            [sb appendString:@"\n   --- _hxCustomTabBar 子树 ---\n"];
+            THSXDumpView(customBar, 1, 6, sb, &budget, 40);
+        }
+        [sb appendString:@"\n"];
+    }
+
+    [sb appendString:@"--- 最近事件 ---\n"];
+    [sb appendString:[self eventsText:80]];
+    return sb;
+}
+
 #pragma mark 落盘
 
 + (NSString *)documentsDir {

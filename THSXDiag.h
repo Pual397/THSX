@@ -6,7 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
-#define THSX_VERSION @"0.1.0"
+#define THSX_VERSION @"0.2.0"
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级
@@ -29,6 +29,9 @@ typedef NS_ENUM(NSInteger, THSXScope) {
 
 /// 类结构 dump：按类名关键字（不区分大小写，空=全部）
 + (NSString *)classDumpForKeyword:(NSString *)keyword maxClasses:(NSInteger)max;
+
+/// 底栏专项：TabBarControllerEx 的 custom 模式 / viewControllers / items / 自绘底栏视图
++ (NSString *)tabBarReport;
 
 /// 写 Documents/THSX/<name>-<时间戳>.txt，并复制到剪贴板；返回文件路径
 + (NSString *)saveAndCopy:(NSString *)text name:(NSString *)name;

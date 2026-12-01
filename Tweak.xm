@@ -1,12 +1,46 @@
 //
 //  Tweak.xm
 //  同花顺至尊版（cn.com.10jqka.iHexinFee）诊断注入
-//  原则：hook 里只读 + 记录，不改变 app 行为
+//  原则：除安全旁路外，hook 里只读 + 记录，不改变 app 行为
 //
 
 #import <UIKit/UIKit.h>
 #import "THSXDiag.h"
 #import "THSXPanel.h"
+
+#pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
+
+@interface TabBarControllerEx : UITabBarController
+- (NSArray *)getItems;
+- (void)updateTabbar;
+- (BOOL)hx_customTabBarActive;
+@end
+
+@interface AMUITabFm : NSObject
+- (NSArray *)createViewControllerForTab;
+@end
+
+@interface HXSecurityInitialize : NSObject
++ (BOOL)checkAppEnvironment;
+@end
+
+@interface SecuritySDKManager : NSObject
+- (void)safeExit;
+@end
+
+@interface AMSecuritySDKService : NSObject
+- (void)safeExit;
+@end
+
+@interface UMSAgent : NSObject
++ (BOOL)isJailbroken;
+@end
+
+@interface UIDevice (THSXJailbreak)
+- (BOOL)hx_isJailbroken;
+@end
+
+#pragma mark - 小工具
 
 static NSString *THSXTitlesOfViewControllers(NSArray *vcs) {
     NSMutableArray *titles = [NSMutableArray array];
@@ -29,6 +63,8 @@ static NSString *THSXItemTitles(NSArray *items) {
     }
     return [titles componentsJoinedByString:@", "];
 }
+
+#pragma mark - VC / 导航 / 底栏观察
 
 %hook UIViewController
 
@@ -74,7 +110,7 @@ static NSString *THSXItemTitles(NSArray *items) {
 
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
     %orig;
-    THSXLog(@"TBC selectedIndex -> %lu (%@)", (unsigned long)selectedIndex, THSXNameOf(self));
+    THSXLog(@"TBC selectedIndex -> %lu", (unsigned long)selectedIndex);
 }
 
 - (void)setSelectedViewController:(UIViewController *)selectedViewController {
@@ -97,6 +133,98 @@ static NSString *THSXItemTitles(NSArray *items) {
 }
 
 %end
+
+#pragma mark - 同花顺主底栏（TabBarControllerEx / AMUITabFm）
+
+%hook AMUITabFm
+
+- (NSArray *)createViewControllerForTab {
+    NSArray *vcs = %orig;
+    THSXLog(@"TAB createViewControllerForTab n=%lu -> %@",
+            (unsigned long)vcs.count, THSXTitlesOfViewControllers(vcs));
+    return vcs;
+}
+
+%end
+
+%hook TabBarControllerEx
+
+- (NSArray *)getItems {
+    NSArray *items = %orig;
+    THSXLog(@"TAB getItems n=%lu [%@]", (unsigned long)items.count, THSXItemTitles(items));
+    return items;
+}
+
+- (void)updateTabbar {
+    %orig;
+    THSXLog(@"TAB updateTabbar custom=%d vcs=%lu [%@]",
+            [self hx_customTabBarActive],
+            (unsigned long)self.viewControllers.count,
+            THSXTitlesOfViewControllers(self.viewControllers));
+}
+
+- (void)setSelectedIndex:(NSUInteger)selectedIndex {
+    %orig;
+    THSXLog(@"TAB select -> %lu (vcs=%lu)", (unsigned long)selectedIndex,
+            (unsigned long)self.viewControllers.count);
+}
+
+%end
+
+#pragma mark - 安全检测旁路（12.18.00 实测：实例检测与 safeExit 本来就是空实现，
+#pragma mark   但登录/交易流程会读 hx_isJailbroken，这里统一给 NO）
+
+%hook HXSecurityInitialize
+
++ (BOOL)checkAppEnvironment {
+    static BOOL logged = NO;
+    if (!logged) {
+        logged = YES;
+        THSXLog(@"SEC checkAppEnvironment -> NO（旁路越狱/注入/调试器检测）");
+    }
+    return NO;
+}
+
+%end
+
+%hook UIDevice
+
+- (BOOL)hx_isJailbroken {
+    static BOOL logged = NO;
+    if (!logged) {
+        logged = YES;
+        THSXLog(@"SEC UIDevice hx_isJailbroken -> NO");
+    }
+    return NO;
+}
+
+%end
+
+%hook UMSAgent
+
++ (BOOL)isJailbroken {
+    return NO;
+}
+
+%end
+
+%hook SecuritySDKManager
+
+- (void)safeExit {
+    THSXLog(@"SEC SecuritySDKManager safeExit 已被拦截");
+}
+
+%end
+
+%hook AMSecuritySDKService
+
+- (void)safeExit {
+    THSXLog(@"SEC AMSecuritySDKService safeExit 已被拦截");
+}
+
+%end
+
+#pragma mark - 窗口 / 启动
 
 %hook UIWindow
 

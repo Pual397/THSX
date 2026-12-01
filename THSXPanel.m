@@ -95,6 +95,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 @property (nonatomic, strong) NSArray<UIButton *> *row2;
 - (void)captureFull;
 - (void)captureTabBar;
+- (void)showTabBarReport;
 - (void)capture:(THSXScope)scope tag:(NSString *)tag;
 - (void)dumpClasses;
 - (void)copyAll;
@@ -133,6 +134,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.row1 = @[
         [self button:@"抓现场" action:@selector(captureFull)],
         [self button:@"只抓底栏" action:@selector(captureTabBar)],
+        [self button:@"底栏诊断" action:@selector(showTabBarReport)],
         [self button:@"类结构" action:@selector(dumpClasses)],
     ];
     for (UIButton *b in self.row1) [self.card addSubview:b];
@@ -165,7 +167,8 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     }
     self.textView.textContainerInset = UIEdgeInsetsMake(6, 6, 6, 6);
     self.textView.layer.cornerRadius = 8;
-    self.textView.text = @"点「抓现场」导出当前界面的视图层级；点「只抓底栏」只导底栏相关结构。\n"
+    self.textView.text = @"点「抓现场」导出当前界面的视图层级；点「底栏诊断」只导 TabBarControllerEx 的内部状态；\n"
+                          "点「只抓底栏」只导底栏相关结构。\n"
                           "长按悬浮球 = 直接抓现场并复制剪贴板。\n"
                           "文件保存在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
@@ -211,10 +214,10 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
     CGFloat rowH = 34;
     CGFloat gap = 8;
-    CGFloat bw = (cw - gap * 2) / 3;
+    CGFloat bw1 = (cw - gap * 3) / 4;
     CGFloat by = 40;
     for (NSUInteger i = 0; i < self.row1.count; i++) {
-        self.row1[i].frame = CGRectMake(pad + i * (bw + gap), by, bw, rowH);
+        self.row1[i].frame = CGRectMake(pad + i * (bw1 + gap), by, bw1, rowH);
     }
 
     CGFloat ky = by + rowH + 8;
@@ -229,8 +232,9 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.statusLabel.frame = CGRectMake(pad, ty + self.textView.frame.size.height + 4, cw, statusH);
 
     CGFloat by2 = h - bottomH - 10;
+    CGFloat bw2 = (cw - gap * 2) / 3;
     for (NSUInteger i = 0; i < self.row2.count; i++) {
-        self.row2[i].frame = CGRectMake(pad + i * (bw + gap), by2, bw, bottomH);
+        self.row2[i].frame = CGRectMake(pad + i * (bw2 + gap), by2, bw2, bottomH);
     }
 }
 
@@ -252,6 +256,15 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
 - (void)captureTabBar {
     [self capture:THSXScopeTabBar tag:@"tabbar"];
+}
+
+- (void)showTabBarReport {
+    NSString *text = [THSXDiag tabBarReport];
+    NSString *path = [THSXDiag saveAndCopy:text name:@"tabbar-report"];
+    self.textView.text = text;
+    self.statusLabel.text = [NSString stringWithFormat:@"底栏诊断 %lu 字符 · 已复制 · %@",
+                             (unsigned long)text.length, path.lastPathComponent];
+    [self.textView setContentOffset:CGPointZero animated:NO];
 }
 
 - (void)capture:(THSXScope)scope tag:(NSString *)tag {
