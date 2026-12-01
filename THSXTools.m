@@ -206,10 +206,16 @@ static long THSXCachedAppCount(void) {
     }
     id arr = [mgr valueForKey:@"myAppArr"];
     id show = [mgr valueForKey:@"myAppShowArr"];
-    THSXLog(@"TOOLS 缓存 maxGridCount=%ld myAppArr=%ld myAppShowArr=%ld",
+    id dic = [mgr valueForKey:@"appIdInfoDic"];
+    id confAll = [mgr valueForKey:@"confAllAppInfoArray"];
+    id confModel = [mgr valueForKey:@"confModel"];
+    THSXLog(@"TOOLS 缓存 maxGrid=%ld myAppArr=%ld showArr=%ld appInfoDic=%ld confAll=%ld confModel=%@",
             maxGrid,
             (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1),
-            (long)([show isKindOfClass:[NSArray class]] ? [show count] : -1));
+            (long)([show isKindOfClass:[NSArray class]] ? [show count] : -1),
+            (long)([dic isKindOfClass:[NSDictionary class]] ? [dic count] : -1),
+            (long)([confAll isKindOfClass:[NSArray class]] ? [confAll count] : -1),
+            confModel ? @"有" : @"nil");
 }
 
 /// 同步预热：把首页 VC 建出来（不显示），触发 App 自己的"我的应用"加载
@@ -248,9 +254,35 @@ static long THSXCachedAppCount(void) {
     if ([vc respondsToSelector:@selector(viewWillAppear:)]) {
         [vc viewWillAppear:NO];
     }
+    if ([vc respondsToSelector:@selector(viewDidAppear:)]) {
+        [vc viewDidAppear:NO];
+    }
     gWarmHomeVC = vc;
+
+    // 如果配置模型已经在，但应用定义字典还没建，手动补一次 setFeedModel:
+    Class cacheCls2 = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (cacheCls2) {
+        id mgr = [cacheCls2 performSelector:NSSelectorFromString(@"sharedInstance")];
+        id model = [mgr valueForKey:@"confModel"];
+        id dic = [mgr valueForKey:@"appIdInfoDic"];
+        BOOL dicEmpty = (![dic isKindOfClass:[NSDictionary class]] || [dic count] == 0);
+        if (mgr && model && dicEmpty) {
+            SEL selFeed = NSSelectorFromString(@"setFeedModel:");
+            if ([mgr respondsToSelector:selFeed]) {
+                void (*fn)(id, SEL, id) = (void (*)(id, SEL, id))objc_msgSend;
+                fn(mgr, selFeed, model);
+                THSXLog(@"TOOLS 补调 setFeedModel: 重建应用定义字典");
+            }
+        }
+    }
+
     THSXLog(@"TOOLS 首页已预热 %@ 我的应用=%ld", THSXNameOf(vc), THSXCachedAppCount());
     [self logCacheState];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.6 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        THSXLog(@"TOOLS 预热 1.6s 后复查");
+        [self logCacheState];
+    });
     return YES;
 }
 
