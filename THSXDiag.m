@@ -725,6 +725,7 @@ static long THSXLongMsg(id obj, NSString *selName) {
         return sb;
     }
 
+    NSMutableArray<NSString *> *tabTitles = [NSMutableArray array];
     for (id tc in controllers) {
         [sb appendFormat:@"## %@\n", THSXNameOf(tc)];
         [sb appendFormat:@"   hx_customTabBarActive = %d\n", THSXBoolMsg(tc, @"hx_customTabBarActive")];
@@ -746,6 +747,8 @@ static long THSXLongMsg(id obj, NSString *selName) {
              THSTruncate(item.title ?: @"", 30),
              (long)item.tag, (int)item.isEnabled];
             if (title.length) [sb appendFormat:@"          nav.top.title=\"%@\"\n", THSTruncate(title, 30)];
+            NSString *tt = item.title ?: title;
+            if (tt.length) [tabTitles addObject:tt];
         }
 
         NSArray *items = [tc respondsToSelector:NSSelectorFromString(@"getItems")]
@@ -795,6 +798,20 @@ static long THSXLongMsg(id obj, NSString *selName) {
             THSXDumpView(customBar, 1, 6, sb, &budget, 40);
         }
         [sb appendString:@"\n"];
+    }
+
+    // 生成 keep-tabs.txt 模板（全部注释，避免误裁；存在则不覆盖）
+    NSString *keepPath = [[self documentsDir] stringByAppendingPathComponent:@"keep-tabs.txt"];
+    if (![[NSFileManager defaultManager] fileExistsAtPath:keepPath] && tabTitles.count) {
+        NSMutableString *tpl = [NSMutableString string];
+        [tpl appendString:@"# 底栏要保留的标题，每行一个；# 开头是注释。改完重启 App 生效。\n"];
+        [tpl appendString:@"# 全部注释 / 删除本文件 = 使用内置白名单：首页 行情 自选 交易\n"];
+        [tpl appendString:@"# 下面是当前抓到的底栏标题（要保留某个，就把该行行首的 # 去掉）：\n"];
+        for (NSString *t in tabTitles) {
+            [tpl appendFormat:@"# %@\n", t];
+        }
+        [tpl writeToFile:keepPath atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+        [sb appendFormat:@"\n（已生成底栏标题模板：%@）\n", keepPath];
     }
 
     [sb appendString:@"--- 最近事件 ---\n"];

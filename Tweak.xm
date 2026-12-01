@@ -14,6 +14,7 @@
 - (NSArray *)getItems;
 - (void)updateTabbar;
 - (BOOL)hx_customTabBarActive;
+- (void)hx_selectTabAtIndex:(long)index;
 @end
 
 @interface AMUITabFm : NSObject
@@ -62,6 +63,102 @@ static NSString *THSXItemTitles(NSArray *items) {
         [titles addObject:[NSString stringWithFormat:@"%@|tag=%ld", it.title ?: @"-", (long)it.tag]];
     }
     return [titles componentsJoinedByString:@", "];
+}
+
+#pragma mark - 底栏裁剪规则
+
+// 默认只保留这四个；可用 Documents/THSX/keep-tabs.txt 覆盖（每行一个标题，# 开头为注释）
+static NSArray<NSString *> *THSXKeepTitles(void) {
+    static NSArray<NSString *> *cached = nil;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (cached && now - cachedAt < 2.0) return cached;
+
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSString *path = [[THSXDiag documentsDir] stringByAppendingPathComponent:@"keep-tabs.txt"];
+    NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (content.length) {
+        for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
+            NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (!t.length || [t hasPrefix:@"#"]) continue;
+            [out addObject:t];
+        }
+    }
+    if (out.count == 0) {
+        [out addObjectsFromArray:@[@"首页", @"行情", @"自选", @"交易"]];
+    }
+    cached = [out copy];
+    cachedAt = now;
+    return cached;
+}
+
+static BOOL THSXTitleMatches(NSString *title, NSArray<NSString *> *whitelist) {
+    if (!title.length) return NO;
+    for (NSString *w in whitelist) {
+        if ([title isEqualToString:w]) return YES;
+        if ([title containsString:w]) return YES;
+    }
+    return NO;
+}
+
+static NSString *THSXTabTitleOf(UIViewController *vc) {
+    NSString *t = vc.tabBarItem.title;
+    if (!t.length) t = vc.title;
+    if (!t.length && [vc isKindOfClass:[UINavigationController class]]) {
+        t = ((UINavigationController *)vc).topViewController.title;
+    }
+    return t ?: @"";
+}
+
+/// 按白名单裁剪 VC 数组；命中太少/没变化就原样返回（兜底，绝不把底栏裁空）
+static NSArray *THSXFilterViewControllers(NSArray *vcs, NSString *tag) {
+    if (![vcs isKindOfClass:[NSArray class]] || vcs.count == 0) return vcs;
+    NSArray<NSString *> *keep = THSXKeepTitles();
+
+    NSMutableArray *kept = [NSMutableArray array];
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (id obj in vcs) {
+        if (![obj isKindOfClass:[UIViewController class]]) {
+            [kept addObject:obj];
+            continue;
+        }
+        NSString *title = THSXTabTitleOf(obj);
+        [titles addObject:[NSString stringWithFormat:@"%@(%@)", THSXNameOf(obj), title]];
+        if (THSXTitleMatches(title, keep)) [kept addObject:obj];
+    }
+
+    if (kept.count < 2 || kept.count >= vcs.count) {
+        THSXLog(@"TAB 裁剪跳过[%@]：原 %lu 个 [%@]，命中 %lu，白名单=%@",
+                tag, (unsigned long)vcs.count, [titles componentsJoinedByString:@", "],
+                (unsigned long)kept.count, [keep componentsJoinedByString:@"/"]);
+        return vcs;
+    }
+
+    THSXLog(@"TAB 裁剪[%@]：%lu -> %lu，白名单=%@，原=[%@]",
+            tag, (unsigned long)vcs.count, (unsigned long)kept.count,
+            [keep componentsJoinedByString:@"/"], [titles componentsJoinedByString:@", "]);
+    return [kept copy];
+}
+
+/// 按白名单裁剪 UITabBarItem 数组（展示层兜底）
+static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
+    if (![items isKindOfClass:[NSArray class]] || items.count == 0) return items;
+    NSArray<NSString *> *keep = THSXKeepTitles();
+
+    NSMutableArray *kept = [NSMutableArray array];
+    NSMutableArray<NSString *> *titles = [NSMutableArray array];
+    for (id obj in items) {
+        NSString *title = [obj isKindOfClass:[UITabBarItem class]] ? ((UITabBarItem *)obj).title : @"";
+        [titles addObject:title ?: @"-"];
+        if (THSXTitleMatches(title ?: @"", keep)) [kept addObject:obj];
+    }
+
+    if (kept.count < 2 || kept.count >= items.count) return items;
+
+    THSXLog(@"TAB 裁 item[%@]：%lu -> %lu，原=[%@]", tag,
+            (unsigned long)items.count, (unsigned long)kept.count,
+            [titles componentsJoinedByString:@", "]);
+    return [kept copy];
 }
 
 #pragma mark - VC / 导航 / 底栏观察
@@ -140,9 +237,8 @@ static NSString *THSXItemTitles(NSArray *items) {
 
 - (NSArray *)createViewControllerForTab {
     NSArray *vcs = %orig;
-    THSXLog(@"TAB createViewControllerForTab n=%lu -> %@",
-            (unsigned long)vcs.count, THSXTitlesOfViewControllers(vcs));
-    return vcs;
+    NSArray *filtered = THSXFilterViewControllers(vcs, @"createViewControllerForTab");
+    return filtered;
 }
 
 %end
@@ -151,8 +247,11 @@ static NSString *THSXItemTitles(NSArray *items) {
 
 - (NSArray *)getItems {
     NSArray *items = %orig;
-    THSXLog(@"TAB getItems n=%lu [%@]", (unsigned long)items.count, THSXItemTitles(items));
-    return items;
+    NSArray *filtered = THSXFilterItems(items, @"getItems");
+    if (filtered.count != items.count) {
+        THSXLog(@"TAB getItems %lu -> %lu（展示层裁剪）", (unsigned long)items.count, (unsigned long)filtered.count);
+    }
+    return filtered;
 }
 
 - (void)updateTabbar {
@@ -164,9 +263,22 @@ static NSString *THSXItemTitles(NSArray *items) {
 }
 
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
+    NSUInteger n = self.viewControllers.count;
+    if (n > 0 && selectedIndex >= n) {
+        THSXLog(@"TAB setSelectedIndex 越界 %lu >= %lu，已忽略", (unsigned long)selectedIndex, (unsigned long)n);
+        return;
+    }
     %orig;
-    THSXLog(@"TAB select -> %lu (vcs=%lu)", (unsigned long)selectedIndex,
-            (unsigned long)self.viewControllers.count);
+    THSXLog(@"TAB select -> %lu (vcs=%lu)", (unsigned long)selectedIndex, (unsigned long)n);
+}
+
+- (void)hx_selectTabAtIndex:(long)index {
+    NSUInteger n = self.viewControllers.count;
+    if (index < 0 || (n > 0 && (NSUInteger)index >= n)) {
+        THSXLog(@"TAB hx_selectTabAtIndex 越界 %ld (vcs=%lu)，已忽略", index, (unsigned long)n);
+        return;
+    }
+    %orig;
 }
 
 %end

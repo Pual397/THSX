@@ -2,7 +2,20 @@
 
 目标 App：`同花顺至尊版`（Bundle ID `cn.com.10jqka.iHexinFee`，可执行文件 `EQHexinFee`，分析版本 12.18.00）。
 
-当前 **0.2.0 = 诊断版 + 安全旁路**：不裁剪界面，只负责把现场打印出来。
+当前 **0.3.0 = 底栏裁剪 + 诊断 + 安全旁路**。
+
+## 底栏裁剪（本版生效）
+
+目标：底栏只留 **首页 / 行情 / 自选 / 交易**。
+
+- 裁剪点：`-[AMUITabFm createViewControllerForTab]` 返回的 VC 数组（tab 数量的唯一来源），
+  外加 `-[TabBarControllerEx getItems]` 作为展示层兜底。
+- 按 `tabBarItem.title` 匹配白名单；**命中 < 2 个或没有变化就原样返回**（绝不把底栏裁空）。
+- 越界保护：`-setSelectedIndex:` / `-hx_selectTabAtIndex:` 收到超出 `viewControllers.count` 的索引时忽略并记日志，
+  避免删 tab 后业务方按老索引跳转导致崩溃/白屏。
+- 白名单可用 `Documents/THSX/keep-tabs.txt` 覆盖（每行一个标题，`#` 注释；「底栏诊断」会自动生成带当前标题的模板）。
+  没有该文件或全是注释时，用内置的 `首页/行情/自选/交易`。
+- 每次裁剪都会在事件流里留一条 `TAB 裁剪[...]：N -> M ...` 或 `TAB 裁剪跳过[...]`，方便判断命中情况。
 
 ## 装好之后怎么用
 
@@ -51,5 +64,5 @@ make clean package FINALPACKAGE=1 SCHEME=roothide
 
 - [x] 0.1.0 可注入 + 抓界面元素
 - [x] 0.2.0 底栏专项诊断 + 登录越狱检测旁路
-- [ ] 底栏裁剪：只保留「首页 / 行情 / 自选 / 交易」
+- [x] 0.3.0 底栏裁剪：只保留「首页 / 行情 / 自选 / 交易」
 - [ ] 其它界面元素（按用户逐条描述）

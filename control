@@ -1,7 +1,7 @@
 Package: com.ds.thsx
 Name: THSX
-Version: 0.2.0
-Description: 同花顺至尊版 界面诊断/裁剪（悬浮球抓视图层级、底栏专项诊断、安全检测旁路）
+Version: 0.3.0
+Description: 同花顺至尊版 界面裁剪（底栏只留首页/行情/自选/交易 + 诊断面板 + 安全旁路）
 Section: Tweaks
 Depends: firmware (>= 14.0), mobilesubstrate
 Priority: optional
