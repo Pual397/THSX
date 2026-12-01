@@ -1,0 +1,595 @@
+//
+//  THSXTools.m
+//  干净版：只有工具宫格浮窗 + 持仓股跳转，无任何抓取/诊断
+//
+
+#import "THSXTools.h"
+#import "THSXCore.h"
+#import <objc/message.h>
+#import <objc/runtime.h>
+#import <math.h>
+
+#define THSX_SHEET_TAG 0x7B5D0003
+
+static UIWindow *gToolsWindow = nil;
+static UIViewController *gSheetHost = nil;
+static UIView *gSheetView = nil;
+static __weak UIView *gGestureView = nil;
+static UIViewController *gWarmHomeVC = nil;
+static dispatch_source_t gWatchTimer = nil;
+
+#pragma mark - 前置声明
+
+@interface THSXTools (SheetStyle)
++ (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force;
+@end
+
+@interface THSXTools ()
++ (void)ensureGestureInstalled;
++ (void)installGridLayoutHook;
++ (void)buildSheetWindow;
++ (UIViewController *)makeGridVC;
++ (BOOL)tryTapHoldingsItem;
++ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
++ (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth;
++ (NSString *)titleOfTabItemView:(UIView *)view;
+@end
+
+#pragma mark - 小工具
+
+static UICollectionView *THSXFirstCollectionView(UIView *root, NSInteger depth) {
+    if (!root || depth > 20) return nil;
+    if ([root isKindOfClass:[UICollectionView class]]) return (UICollectionView *)root;
+    for (UIView *sub in root.subviews) {
+        UICollectionView *r = THSXFirstCollectionView(sub, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static NSInteger THSXItemCount(UICollectionView *grid) {
+    id ds = grid.dataSource;
+    SEL sel = @selector(collectionView:numberOfItemsInSection:);
+    if (ds && [ds respondsToSelector:sel]) {
+        NSInteger (*fn)(id, SEL, UICollectionView *, NSInteger) =
+            (NSInteger (*)(id, SEL, UICollectionView *, NSInteger))objc_msgSend;
+        return fn(ds, sel, grid, 0);
+    }
+    return -1;
+}
+
+static id THSXCacheManager(void) {
+    Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (!cls) return nil;
+    SEL sel = NSSelectorFromString(@"sharedInstance");
+    if (![cls respondsToSelector:sel]) return nil;
+    id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    return fn((id)cls, sel);
+}
+
+#pragma mark - 数据预热
+
+/// 让 App 自己的配置加载器读本地配置（appIdInfoDic / confAllAppInfoArray 只在这里构建）
+static void THSXLoadLocalProfile(void) {
+    Class cls = NSClassFromString(@"HXFeedAppManagerDataService");
+    if (!cls) return;
+    SEL selLoad = NSSelectorFromString(@"loadProfile");
+    if (![cls respondsToSelector:selLoad]) return;
+    void (*fn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+    fn((id)cls, selLoad);
+}
+
+static void THSXWarmUpHomeData(void) {
+    if (gWarmHomeVC) return;
+
+    THSXLoadLocalProfile();
+
+    Class cacheCls = NSClassFromString(@"HXFeedAppCloudCacheManager");
+    if (cacheCls) {
+        id mgr = THSXCacheManager();
+        SEL selCheck = NSSelectorFromString(@"checkMyAppState");
+        if (mgr && [mgr respondsToSelector:selCheck]) {
+            void (*fn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
+            fn(mgr, selCheck);
+        }
+    }
+
+    Class cls = NSClassFromString(@"_TtC13HXAMFrontPage38HXHomePageRegisteredUserViewController");
+    if (!cls) {
+        THSXLog(@"找不到首页 VC，无法预热");
+        return;
+    }
+    id (*allocFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id obj = allocFn((id)cls, @selector(alloc));
+    SEL selInit = @selector(init);
+    if (![obj respondsToSelector:selInit]) return;
+    UIViewController *vc = ((id (*)(id, SEL))objc_msgSend)(obj, selInit);
+    if (!vc) return;
+
+    vc.view.frame = [UIScreen mainScreen].bounds;
+    [vc.view layoutIfNeeded];
+    if ([vc respondsToSelector:@selector(viewWillAppear:)]) [vc viewWillAppear:NO];
+    if ([vc respondsToSelector:@selector(viewDidAppear:)]) [vc viewDidAppear:NO];
+    gWarmHomeVC = vc;
+
+    id mgr = THSXCacheManager();
+    id arr = [mgr valueForKey:@"myAppArr"];
+    THSXLog(@"首页已预热，我的应用=%ld", (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1));
+}
+
+#pragma mark - 浮窗宿主
+
+@interface THSXSheetHostVC : UIViewController <UIGestureRecognizerDelegate>
+@property (nonatomic, strong) UIViewController *gridVC;
+@property (nonatomic, strong) UIView *dimView;
+@property (nonatomic, strong) UIView *card;
+@property (nonatomic, strong) UIView *tabCatcher;
+@property (nonatomic, assign) BOOL closing;
+@end
+
+@implementation THSXSheetHostVC
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor clearColor];
+
+    self.dimView = [[UIView alloc] initWithFrame:self.view.bounds];
+    self.dimView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.42];
+    self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    UITapGestureRecognizer *dimTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
+    [self.dimView addGestureRecognizer:dimTap];
+    [self.view addSubview:self.dimView];
+
+    // 底栏条：透明点击层，点一下就关浮窗（不变暗、不遮挡）
+    self.tabCatcher = [[UIView alloc] initWithFrame:CGRectZero];
+    self.tabCatcher.backgroundColor = [UIColor clearColor];
+    UITapGestureRecognizer *tabTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
+    [self.tabCatcher addGestureRecognizer:tabTap];
+    [self.view addSubview:self.tabCatcher];
+
+    self.card = [[UIView alloc] initWithFrame:CGRectZero];
+    self.card.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.09 alpha:0.99];
+    self.card.layer.cornerRadius = 18;
+    self.card.layer.borderWidth = 1;
+    self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
+    self.card.clipsToBounds = YES;
+    [self.view addSubview:self.card];
+
+    UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 40, 4)];
+    handle.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
+    handle.layer.cornerRadius = 2;
+    handle.tag = 0x7B5D0004;
+    [self.card addSubview:handle];
+
+    if (self.gridVC) {
+        [self addChildViewController:self.gridVC];
+        self.gridVC.view.backgroundColor = [UIColor clearColor];
+        [self.card addSubview:self.gridVC.view];
+        [self.gridVC didMoveToParentViewController:self];
+    }
+
+    UITapGestureRecognizer *gridTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onGridTap)];
+    gridTap.cancelsTouchesInView = NO;
+    gridTap.delaysTouchesEnded = NO;
+    gridTap.delegate = self;
+    [self.card addGestureRecognizer:gridTap];
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    return [touch.view isDescendantOfView:self.gridVC.view];
+}
+
+- (void)onGridTap {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.25 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [THSXTools hide];
+    });
+}
+
+- (void)dismiss {
+    [THSXTools hide];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (self.closing) return;
+    [self layoutCard];
+}
+
+- (NSInteger)gridItemCount {
+    UICollectionView *cv = THSXFirstCollectionView(self.gridVC.view, 0);
+    return cv ? THSXItemCount(cv) : -1;
+}
+
+- (void)layoutCard {
+    CGFloat W = self.view.bounds.size.width;
+    CGFloat H = self.view.bounds.size.height;
+    CGFloat cardW = W - 16;
+
+    CGFloat tabH = [THSXTools tabBarHeight];
+    if (tabH <= 0) tabH = 83;
+
+    self.dimView.frame = CGRectMake(0, 0, W, H - tabH);
+    self.tabCatcher.frame = CGRectMake(0, H - tabH, W, tabH);
+    [self.view bringSubviewToFront:self.tabCatcher];
+
+    CGFloat maxCardH = H - tabH - 16 - 56;
+
+    NSInteger cols = 4;
+    CGFloat rowH = 88;
+    NSInteger items = [self gridItemCount];
+    NSInteger rows = items > 0 ? (items + cols - 1) / cols : 3;
+    if (rows < 2) rows = 2;
+    NSInteger maxRows = (NSInteger)((maxCardH - 40) / rowH);
+    if (maxRows < 2) maxRows = 2;
+    if (rows > maxRows) rows = maxRows;
+
+    CGFloat cardH = rows * rowH + 40;
+    CGFloat cardY = H - tabH - 8 - cardH;
+    self.card.frame = CGRectMake(8, cardY, cardW, cardH);
+
+    UIView *handle = [self.card viewWithTag:0x7B5D0004];
+    handle.center = CGPointMake(cardW / 2, 10);
+
+    if (self.gridVC && self.gridVC.isViewLoaded) {
+        self.gridVC.view.frame = CGRectMake(8, 24, cardW - 16, rows * rowH + 8);
+    }
+    [THSXTools applySheetStyleToGridVC:self.gridVC force:YES];
+}
+
+@end
+
+#pragma mark - THSXTools
+
+@implementation THSXTools
+
++ (void)startWatching {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (gWatchTimer) return;
+            gWatchTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            dispatch_source_set_timer(gWatchTimer,
+                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
+                                      (uint64_t)(1.5 * NSEC_PER_SEC),
+                                      (uint64_t)(0.3 * NSEC_PER_SEC));
+            dispatch_source_set_event_handler(gWatchTimer, ^{
+                [self ensureGestureInstalled];
+            });
+            dispatch_resume(gWatchTimer);
+            [self installGridLayoutHook];
+            [self ensureGestureInstalled];
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            THSXWarmUpHomeData();
+        });
+    });
+}
+
+#pragma mark 底栏长按
+
++ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth {
+    if (!view || depth > 8) return nil;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+        CGPoint local = [view convertPoint:point fromView:bar];
+        if (CGRectContainsPoint(view.bounds, local)) return view;
+    }
+    for (UIView *sub in view.subviews) {
+        UIView *r = [self itemViewAtPoint:point inView:sub from:bar depth:depth + 1];
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return nil;
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
+        return ((UILabel *)view).text;
+    }
+    for (UIView *sub in view.subviews) {
+        NSString *t = [self labelTextIn:sub depth:depth + 1];
+        if (t.length) return t;
+    }
+    return nil;
+}
+
++ (NSString *)titleOfTabItemView:(UIView *)view {
+    NSString *t = [self labelTextIn:view depth:0];
+    if (t.length) return t;
+    id item = [view valueForKey:@"item"];
+    SEL sel = NSSelectorFromString(@"title");
+    if (item && [item respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id v = fn(item, sel);
+        if ([v isKindOfClass:[NSString class]]) return v;
+    }
+    return nil;
+}
+
++ (void)ensureGestureInstalled {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (!tabVC) return;
+
+    UIView *bar = nil;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        bar = fn(tabVC, sel);
+    }
+    if (![bar isKindOfClass:[UIView class]] || bar.bounds.size.height < 20) bar = tabVC.view;
+    if (gGestureView == bar) return;
+
+    UILongPressGestureRecognizer *lp =
+        [[UILongPressGestureRecognizer alloc] initWithTarget:[THSXTools shared]
+                                                      action:@selector(onLongPress:)];
+    lp.minimumPressDuration = 0.4;
+    lp.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:lp];
+    gGestureView = bar;
+    THSXLog(@"长按手势已装在 %@", THSXNameOf(bar));
+}
+
++ (instancetype)shared {
+    static THSXTools *instance = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ instance = [[THSXTools alloc] init]; });
+    return instance;
+}
+
+- (void)onLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    UIView *bar = g.view;
+    if (!bar) return;
+    CGPoint p = [g locationInView:bar];
+    UIView *itemView = [THSXTools itemViewAtPoint:p inView:bar from:bar depth:0];
+    NSString *title = itemView ? [THSXTools titleOfTabItemView:itemView] : nil;
+    if ([title containsString:@"行情"]) {
+        [THSXTools show];
+        return;
+    }
+    if ([title containsString:@"自选"]) {
+        [THSXTools jumpToHoldings];
+        return;
+    }
+}
+
++ (CGFloat)tabBarHeight {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return 0;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (!tabVC) return 0;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        UIView *bar = fn(tabVC, sel);
+        if ([bar isKindOfClass:[UIView class]] && bar.bounds.size.height > 20) {
+            return bar.bounds.size.height;
+        }
+    }
+    return 0;
+}
+
+#pragma mark 工具浮窗
+
++ (UIViewController *)makeGridVC {
+    Class cls = NSClassFromString(@"_TtC6HXGrid28HXHomePageGridViewController");
+    if (!cls) return nil;
+    id (*allocFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+    id obj = allocFn((id)cls, @selector(alloc));
+    SEL sel = NSSelectorFromString(@"initWithUserType:");
+    if (![obj respondsToSelector:sel]) return nil;
+    id (*initFn)(id, SEL, unsigned long) = (id (*)(id, SEL, unsigned long))objc_msgSend;
+    return initFn(obj, sel, 1);   // 1 = 已登录用户
+}
+
++ (void)show {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (gToolsWindow) return;
+        [self buildSheetWindow];
+    });
+}
+
++ (void)buildSheetWindow {
+    if (gToolsWindow) return;
+    [self installGridLayoutHook];
+
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+
+    CGRect screen = [UIScreen mainScreen].bounds;
+    UIWindow *win = nil;
+    if (@available(iOS 13.0, *)) {
+        if (key.windowScene) win = [[UIWindow alloc] initWithWindowScene:key.windowScene];
+    }
+    if (!win) win = [[UIWindow alloc] initWithFrame:screen];
+    win.frame = screen;
+    win.windowLevel = UIWindowLevelAlert + 5;
+    win.backgroundColor = [UIColor clearColor];
+    win.tag = THSX_SHEET_TAG;
+
+    THSXSheetHostVC *host = [[THSXSheetHostVC alloc] init];
+    host.gridVC = [self makeGridVC];
+    win.rootViewController = host;
+    win.hidden = NO;
+
+    gToolsWindow = win;
+    gSheetHost = host;
+    (void)host.view;
+    gSheetView = host.card;
+
+    CGRect target = host.card.frame;
+    CGRect start = target;
+    start.origin.y = screen.size.height;
+    host.card.frame = start;
+    host.dimView.alpha = 0;
+    [UIView animateWithDuration:0.28 delay:0 options:UIViewAnimationOptionCurveEaseOut animations:^{
+        host.card.frame = target;
+        host.dimView.alpha = 1;
+    } completion:nil];
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [host layoutCard];
+    });
+}
+
++ (void)hide {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!gToolsWindow || !gSheetView) return;
+        THSXSheetHostVC *host = [gSheetHost isKindOfClass:[THSXSheetHostVC class]]
+            ? (THSXSheetHostVC *)gSheetHost : nil;
+        host.closing = YES;
+
+        UIView *sheet = gSheetView;
+        UIView *dim = host.dimView;
+        CGRect r = sheet.frame;
+        r.origin.y = [UIScreen mainScreen].bounds.size.height;
+        [UIView animateWithDuration:0.22 delay:0 options:UIViewAnimationOptionCurveEaseIn animations:^{
+            sheet.frame = r;
+            dim.alpha = 0;
+        } completion:^(BOOL finished) {
+            [gToolsWindow setHidden:YES];
+            gToolsWindow = nil;
+            gSheetHost = nil;
+            gSheetView = nil;
+        }];
+    });
+}
+
+#pragma mark 持仓股
+
+static UILabel *THSXFindLabelWithText(UIView *root, NSString *text, NSInteger depth) {
+    if (!root || depth > 30) return nil;
+    if ([root isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)root).text;
+        if (t.length && [t containsString:text]) return (UILabel *)root;
+    }
+    for (UIView *sub in root.subviews) {
+        UILabel *r = THSXFindLabelWithText(sub, text, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
+static UIButton *THSXFindButtonIn(UIView *root, NSInteger depth) {
+    if (!root || depth > 6) return nil;
+    if ([root isKindOfClass:[UIButton class]]) return (UIButton *)root;
+    for (UIView *sub in root.subviews) {
+        UIButton *r = THSXFindButtonIn(sub, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (BOOL)tryTapHoldingsItem {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return NO;
+    UILabel *label = THSXFindLabelWithText(key, @"持仓股", 0);
+    if (!label) return NO;
+
+    UIView *item = label;
+    NSInteger guard = 0;
+    while (item && guard++ < 8) {
+        NSString *name = THSXNameOf(item);
+        if ([name containsString:@"ItemView"] || [name containsString:@"Cell"]) break;
+        item = item.superview;
+    }
+    UIButton *btn = THSXFindButtonIn(item ?: label, 0);
+    if (!btn) {
+        UIView *p = label.superview;
+        NSInteger g2 = 0;
+        while (p && g2++ < 6) {
+            if ([p isKindOfClass:[UIControl class]]) {
+                [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+                THSXLog(@"点击持仓股（control=%@）", THSXNameOf(p));
+                return YES;
+            }
+            p = p.superview;
+        }
+        return NO;
+    }
+    [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+    THSXLog(@"已点击持仓股（btn=%@ item=%@）", THSXNameOf(btn), THSXNameOf(item));
+    return YES;
+}
+
++ (void)jumpToHoldings {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return;
+
+        UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+        if ([tabVC isKindOfClass:[UITabBarController class]]) {
+            UITabBarController *tc = (UITabBarController *)tabVC;
+            NSArray<UIViewController *> *vcs = tc.viewControllers;
+            for (NSUInteger i = 0; i < vcs.count; i++) {
+                NSString *title = vcs[i].tabBarItem.title ?: vcs[i].title;
+                if ([title isKindOfClass:[NSString class]] && [title containsString:@"自选"]) {
+                    if (tc.selectedIndex != i) [tc setSelectedIndex:i];
+                    break;
+                }
+            }
+        }
+
+        NSArray<NSNumber *> *delays = @[@0.35, @0.8, @1.4, @2.2];
+        for (NSNumber *d in delays) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                [self tryTapHoldingsItem];
+            });
+        }
+    });
+}
+
+#pragma mark 宫格样式（4 列 + 放大）
+
+static IMP gOrigGridLayoutIMP = NULL;
+
+static void THSXGridLayoutHook(id self, SEL _cmd) {
+    if (gOrigGridLayoutIMP) ((void (*)(id, SEL))gOrigGridLayoutIMP)(self, _cmd);
+    [THSXTools applySheetStyleToGridVC:(UIViewController *)self force:NO];
+}
+
++ (void)installGridLayoutHook {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = NSClassFromString(@"_TtC6HXGrid28HXHomePageGridViewController");
+        if (!cls) return;
+        Method m = class_getInstanceMethod(cls, @selector(viewDidLayoutSubviews));
+        if (!m) return;
+        gOrigGridLayoutIMP = method_getImplementation(m);
+        method_setImplementation(m, (IMP)THSXGridLayoutHook);
+    });
+}
+
++ (void)applySheetStyleToGridVC:(UIViewController *)vc force:(BOOL)force {
+    if (!vc || !vc.isViewLoaded) return;
+    if (!force) {
+        UIWindow *win = vc.view.window;
+        if (!win || win.tag != THSX_SHEET_TAG) return;
+    }
+    UICollectionView *cv = THSXFirstCollectionView(vc.view, 0);
+    if (!cv || ![cv.collectionViewLayout isKindOfClass:[UICollectionViewFlowLayout class]]) return;
+    CGFloat w = cv.bounds.size.width;
+    if (w < 10) return;
+
+    UICollectionViewFlowLayout *flow = (UICollectionViewFlowLayout *)cv.collectionViewLayout;
+    CGFloat itemW = w / 4.0;
+    if (fabs(flow.itemSize.width - itemW) > 0.5 || fabs(flow.itemSize.height - 88) > 0.5) {
+        flow.itemSize = CGSizeMake(itemW, 88);
+        flow.minimumInteritemSpacing = 0;
+        flow.minimumLineSpacing = 4;
+        [flow invalidateLayout];
+    }
+    for (UICollectionViewCell *cell in cv.visibleCells) {
+        if (CGAffineTransformEqualToTransform(cell.contentView.transform, CGAffineTransformIdentity)) {
+            cell.contentView.transform = CGAffineTransformMakeScale(1.22, 1.22);
+        }
+    }
+}
+
+@end

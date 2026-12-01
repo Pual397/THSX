@@ -1,12 +1,12 @@
-name: Build THSX deb (roothide)
+name: Build THSX debs (roothide)
 
 on:
   push:
   workflow_dispatch:
 
 jobs:
-  build:
-    name: Build (roothide)
+  diag:
+    name: Build diag (roothide)
     runs-on: macos-latest
     steps:
       - name: Checkout
@@ -17,7 +17,7 @@ jobs:
         with:
           theos-src: https://github.com/roothide/theos
 
-      - name: Build roothide package
+      - name: Build diag package
         run: |
           set -o pipefail
           make clean package FINALPACKAGE=1 SCHEME=roothide 2>&1 | tee build.log
@@ -37,10 +37,51 @@ jobs:
           name: build-log
           path: build.log
 
-      - name: Upload deb
+      - name: Upload diag deb
         if: success()
         uses: actions/upload-artifact@v4
         with:
           name: THSX-roothide
           path: packages/*.deb
+          if-no-files-found: error
+
+  clean:
+    name: Build clean (roothide)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Theos (roothide)
+        uses: Randomblock1/theos-action@v1
+        with:
+          theos-src: https://github.com/roothide/theos
+
+      - name: Build clean package
+        run: |
+          set -o pipefail
+          cd clean
+          make clean package FINALPACKAGE=1 SCHEME=roothide 2>&1 | tee build.log
+
+      - name: Show build errors
+        if: failure()
+        run: |
+          echo "===== error lines ====="
+          grep -n -E "error:|error " clean/build.log || true
+          echo "===== tail 300 ====="
+          tail -n 300 clean/build.log
+
+      - name: Upload build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-log-clean
+          path: clean/build.log
+
+      - name: Upload clean deb
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: THSX-clean-roothide
+          path: clean/packages/*.deb
           if-no-files-found: error

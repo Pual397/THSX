@@ -1,0 +1,30 @@
+TARGET = iphone:clang:latest:14.0
+ARCHS = arm64 arm64e
+
+# 打包方案：make package SCHEME=roothide / SCHEME=rootless
+ifeq ($(SCHEME),roothide)
+    export THEOS_PACKAGE_SCHEME = roothide
+else ifeq ($(SCHEME),rootless)
+    export THEOS_PACKAGE_SCHEME = rootless
+endif
+
+ifeq ($(GITHUB_ACTIONS),true)
+    export FINALPACKAGE = 1
+    export DEBUG = 0
+endif
+
+export THEOS_STRICT_LOGOS = 0
+export ERROR_ON_WARNINGS = 0
+export LOGOS_DEFAULT_GENERATOR = internal
+
+INSTALL_TARGET_PROCESSES = EQHexinFee
+
+include $(THEOS)/makefiles/common.mk
+
+TWEAK_NAME = THSX
+
+THSX_FILES = Tweak.xm THSXCore.m THSXTab.m THSXTools.m
+THSX_CFLAGS = -fobjc-arc -w
+THSX_FRAMEWORKS = UIKit Foundation QuartzCore
+
+include $(THEOS_MAKE_PATH)/tweak.mk
