@@ -144,6 +144,10 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 @property (nonatomic, assign) BOOL animating;
 + (BOOL)warmUpHomeDataNow;
 + (void)buildSheetWindow;
++ (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar;
++ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth;
++ (NSString *)titleOfTabItemView:(UIView *)view;
++ (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth;
 @end
 
 @implementation THSXTools
@@ -298,7 +302,59 @@ static long THSXCachedAppCount(void) {
 
 - (void)onLongPress:(UILongPressGestureRecognizer *)g {
     if (g.state != UIGestureRecognizerStateBegan) return;
+    UIView *bar = g.view;
+    if (!bar) return;
+    CGPoint p = [g locationInView:bar];
+    UIView *itemView = [THSXTools tabItemViewAtPoint:p inBar:bar];
+    NSString *title = itemView ? [THSXTools titleOfTabItemView:itemView] : nil;
+    if (![title containsString:@"行情"]) {
+        THSXLog(@"TOOLS 长按不在行情上（%@），忽略", title.length ? title : @"未识别");
+        return;
+    }
     [THSXTools show];
+}
+
++ (UIView *)tabItemViewAtPoint:(CGPoint)point inBar:(UIView *)bar {
+    return [self itemViewAtPoint:point inView:bar from:bar depth:0];
+}
+
++ (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth {
+    if (!view || depth > 8) return nil;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+        CGPoint local = [view convertPoint:point fromView:bar];
+        if (CGRectContainsPoint(view.bounds, local)) return view;
+    }
+    for (UIView *sub in view.subviews) {
+        UIView *r = [self itemViewAtPoint:point inView:sub from:bar depth:depth + 1];
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (NSString *)titleOfTabItemView:(UIView *)view {
+    NSString *t = [self labelTextIn:view depth:0];
+    if (t.length) return t;
+    id item = [view valueForKey:@"item"];
+    SEL sel = NSSelectorFromString(@"title");
+    if (item && [item respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id v = fn(item, sel);
+        if ([v isKindOfClass:[NSString class]]) return v;
+    }
+    return nil;
+}
+
++ (NSString *)labelTextIn:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return nil;
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
+        return ((UILabel *)view).text;
+    }
+    for (UIView *sub in view.subviews) {
+        NSString *t = [self labelTextIn:sub depth:depth + 1];
+        if (t.length) return t;
+    }
+    return nil;
 }
 
 #pragma mark 浮窗
