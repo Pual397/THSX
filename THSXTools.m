@@ -147,7 +147,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     if (maxRows < 2) maxRows = 2;
     if (rows > maxRows) rows = maxRows;
 
-    CGFloat cardH = rows * rowH + 24;
+    CGFloat cardH = rows * rowH + 40;
     CGFloat cardY = H - tabH - 8 - cardH;
     self.card.frame = CGRectMake(8, cardY, cardW, cardH);
 
@@ -155,7 +155,8 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     handle.center = CGPointMake(cardW / 2, 10);
 
     if (self.gridVC && self.gridVC.isViewLoaded) {
-        self.gridVC.view.frame = CGRectMake(8, 20, cardW - 16, cardH - 28);
+        // 多留 8pt，避免最后一行文字被 collectionView 裁掉
+        self.gridVC.view.frame = CGRectMake(8, 24, cardW - 16, rows * rowH + 8);
     }
     [self styleGrid];
 }
