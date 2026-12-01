@@ -8,6 +8,7 @@
 #import "THSXDiag.h"
 #import "THSXPanel.h"
 #import "THSXHome.h"
+#import "THSXTools.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
 
@@ -96,7 +97,8 @@ static NSArray<NSString *> *THSXKeepTitles(void) {
         }
     }
     if (out.count == 0) {
-        [out addObjectsFromArray:@[@"首页", @"行情", @"自选", @"交易"]];
+        // 默认只保留三个业务页（首页去掉，工具宫格改由长按底栏呼出）
+        [out addObjectsFromArray:@[@"行情", @"自选", @"交易"]];
     }
     cached = [out copy];
     cachedAt = now;
@@ -282,6 +284,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
     }
     %orig;
     THSXLog(@"TAB select -> %lu (vcs=%lu)", (unsigned long)selectedIndex, (unsigned long)n);
+    [THSXTools hide];
 }
 
 - (void)hx_selectTabAtIndex:(long)index {
@@ -415,6 +418,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXHome startWatching];
+            [THSXTools startWatching];
         });
     }
 }

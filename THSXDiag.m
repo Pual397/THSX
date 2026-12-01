@@ -265,7 +265,8 @@ NSString *THSXMethodSignature(BOOL isClassMethod, const char *selName, const cha
 }
 
 + (BOOL)isOwnWindow:(UIWindow *)w {
-    return w.tag == THSX_WINDOW_TAG;
+    // 0x7B5D0001 = 悬浮球/面板窗口，0x7B5D0003 = 工具浮窗
+    return (w.tag & 0xFFFF0000) == 0x7B5D0000;
 }
 
 + (NSArray<UIWindow *> *)appWindows {

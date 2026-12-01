@@ -5,6 +5,7 @@
 #import "THSXPanel.h"
 #import "THSXDiag.h"
 #import "THSXHome.h"
+#import "THSXTools.h"
 
 #define THSX_WINDOW_TAG 0x7B5D0001
 
@@ -114,6 +115,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)rowsMinus;
 - (void)rowsPlus;
 - (void)applyHome;
+- (void)showTools;
 - (void)refreshHomeButtons;
 @end
 
@@ -154,10 +156,10 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     for (UIButton *b in self.row1) [self.card addSubview:b];
 
     self.row2 = @[
+        [self button:@"工具浮窗" action:@selector(showTools)],
         [self button:@"首页✓" action:@selector(toggleHome)],
         [self button:@"行数-" action:@selector(rowsMinus)],
         [self button:@"行数+" action:@selector(rowsPlus)],
-        [self button:@"应用" action:@selector(applyHome)],
     ];
     for (UIButton *b in self.row2) [self.card addSubview:b];
 
@@ -191,7 +193,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.textView.layer.cornerRadius = 8;
     self.textView.text = @"抓取后会生成 txt 文件并自动弹出分享菜单（可 AirDrop / 存到「文件」/ 发微信）。\n"
                           "「抓现场」全量层级；「底栏诊断」只导 TabBarControllerEx 状态；「只抓底栏」只导底栏相关。\n"
-                          "第二行是首页改造：首页✓ 开关、行数-/+ 调整宫格行数（数据不够会自动收敛）、应用 立即重排。\n"
+                          "工具浮窗：长按底栏（行情/自选/交易）即可呼出工具宫格；也可点第二行「工具浮窗」。\n"
                           "长按悬浮球 = 直接抓全量并分享。文件在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
 
@@ -353,13 +355,12 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)refreshHomeButtons {
     BOOL on = [THSXHome enabled];
     NSString *title = [NSString stringWithFormat:@"首页%@·%ld行", on ? @"✓" : @"✗", (long)[THSXHome rows]];
-    if (self.row2.count) [self.row2[0] setTitle:title forState:UIControlStateNormal];
-    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 底栏保留 首页/行情/自选/交易",
+    if (self.row2.count > 1) [self.row2[1] setTitle:title forState:UIControlStateNormal];
+    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 长按底栏呼出工具浮窗",
                              on ? @"开" : @"关", (long)[THSXHome rows]];
 }
 
-- (void)toggleHome {
-    BOOL on = ![THSXHome enabled];
+- (void)toggleHome {    BOOL on = ![THSXHome enabled];
     [THSXHome setEnabled:on];
     if (on) [THSXHome applyNow];
     else [THSXHome restorePage];
@@ -382,6 +383,11 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     if (![THSXHome enabled]) [THSXHome setEnabled:YES];
     [THSXHome applyNow];
     [self refreshHomeButtons];
+}
+
+- (void)showTools {
+    [[THSXPanel shared] hidePanel];
+    [THSXTools show];
 }
 
 - (void)clearEvents {

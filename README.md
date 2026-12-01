@@ -2,18 +2,24 @@
 
 目标 App：`同花顺至尊版`（Bundle ID `cn.com.10jqka.iHexinFee`，可执行文件 `EQHexinFee`，分析版本 12.18.00）。
 
-当前 **0.5.0 = 底栏裁剪 + 首页改造（只留工具宫格、置底、行数可调）+ 抓取即分享 + 安全旁路**。
+当前 **0.8.0 = 底栏只留行情/自选/交易 + 长按底栏呼出工具宫格浮窗 + 诊断/分享**。
 
-## 首页改造（0.5.0）
+## 底栏与工具浮窗（0.8.0）
 
-- 只保留工具宫格（`HXHomePageGridCell` 那一块），首页其余内容（导航条、决策工具行、卡片、推荐流）全部隐藏。
-- 宫格**搬到底部**（Tab 栏正上方），是**同一个 UICollectionView 实例**，点击行为不变。
-- 行数 2~5 可调（面板「行数- / 行数+」）。
-- **解除"只能两栏"的深层限制**：`HXGridAppDataService -setMaxShowCount:` 只是转发到
-  `HXFeedAppCloudCacheManager -setMaxGridCount:`（ivar `_maxGridCount`）；
-  真正的截断在 `-getMyShowAppArr`：`_myAppShowArr.count > _maxGridCount` 时
-  `removeObjectsInRange:(maxGridCount, count - maxGridCount)` 把尾部应用丢掉。
-  现在直接 hook `-setMaxGridCount:`，把上限抬到 `5 × 行数`（3 行=15、4 行=20、5 行=25）。
+- 底栏白名单默认改成 `行情 / 自选 / 交易`（首页整页不再进入视图树，首页那些浮动栏、推荐流自然不会出现）。
+  想改回可编辑 `Documents/THSX/keep-tabs.txt`（每行一个标题）。
+- **长按底栏 0.4 秒** → 底部浮窗弹出自带的工具宫格：
+  - 浮窗里是 App 自己的 `_TtC6HXGrid28HXHomePageGridViewController`（`initWithUserType:1`），
+    点图标走 App 原生跳转，数据也来自 App 自己的缓存；
+  - 点宫格里的图标后浮窗自动收起（0.25s 后），让跳转页面露出来；
+  - 点浮窗外或再长按可关闭。
+- 面板第二行有「工具浮窗」按钮，方便测试。
+
+## 首页改造（0.5~0.7 遗留，0.8 起首页默认不显示）
+
+- 隐藏导航条/兄弟视图 + `contentInset` 把宫格推到底部（不搬 view，避免和 App 布局打架）。
+- 「只能两栏」的深层限制：`HXFeedAppCloudCacheManager -setMaxGridCount:`（`_maxGridCount`），
+  hook 后上限 = `5 × 行数`；但账号里实际只有 9 个工具 + 应用商店，所以行数会自动收敛。
 - 「首页✓」开关：关掉会还原原来的首页布局（宫格搬回原位）。
 - 低频看护（每 1.5s 一次，只在首页存在时动作）：App 重新布局后自动再摆一次。
 

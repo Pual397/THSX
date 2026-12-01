@@ -1,0 +1,20 @@
+//
+//  THSXTools.h
+//  长按底栏 → 底部浮窗呼出工具宫格
+//
+
+#import <UIKit/UIKit.h>
+
+@interface THSXTools : NSObject
+
+/// 确保底栏上的长按手势已安装（可重复调用）
++ (void)ensureGestureInstalled;
+
+/// 显示 / 隐藏工具浮窗
++ (void)show;
++ (void)hide;
+
+/// 启动低频看护：保证底栏长按手势始终装得上
++ (void)startWatching;
+
+@end
