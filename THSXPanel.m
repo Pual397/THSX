@@ -4,6 +4,7 @@
 
 #import "THSXPanel.h"
 #import "THSXDiag.h"
+#import "THSXHome.h"
 
 #define THSX_WINDOW_TAG 0x7B5D0001
 
@@ -98,6 +99,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) NSArray<UIButton *> *row1;
 @property (nonatomic, strong) NSArray<UIButton *> *row2;
+@property (nonatomic, strong) NSArray<UIButton *> *row3;
 @property (nonatomic, copy) NSString *lastCapturePath;
 - (void)captureFull;
 - (void)captureTabBar;
@@ -108,6 +110,11 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)shareLast;
 - (void)clearEvents;
 - (void)close;
+- (void)toggleHome;
+- (void)rowsMinus;
+- (void)rowsPlus;
+- (void)applyHome;
+- (void)refreshHomeButtons;
 @end
 
 @implementation THSXPanelVC
@@ -146,6 +153,14 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     ];
     for (UIButton *b in self.row1) [self.card addSubview:b];
 
+    self.row2 = @[
+        [self button:@"首页✓" action:@selector(toggleHome)],
+        [self button:@"行数-" action:@selector(rowsMinus)],
+        [self button:@"行数+" action:@selector(rowsPlus)],
+        [self button:@"应用" action:@selector(applyHome)],
+    ];
+    for (UIButton *b in self.row2) [self.card addSubview:b];
+
     self.keywordField = [[UITextField alloc] initWithFrame:CGRectZero];
     self.keywordField.placeholder = @"类名关键字（默认 TabBar，空=不按关键字）";
     self.keywordField.text = @"TabBar";
@@ -176,8 +191,8 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.textView.layer.cornerRadius = 8;
     self.textView.text = @"抓取后会生成 txt 文件并自动弹出分享菜单（可 AirDrop / 存到「文件」/ 发微信）。\n"
                           "「抓现场」全量层级；「底栏诊断」只导 TabBarControllerEx 状态；「只抓底栏」只导底栏相关。\n"
-                          "长按悬浮球 = 直接抓全量并分享。\n"
-                          "文件保存在 App 的 Documents/THSX/ 目录。";
+                          "第二行是首页改造：首页✓ 开关、行数-/+ 调整宫格行数、应用 立即重排。\n"
+                          "长按悬浮球 = 直接抓全量并分享。文件在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
 
     self.statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
@@ -187,13 +202,13 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.statusLabel.text = @"就绪";
     [self.card addSubview:self.statusLabel];
 
-    self.row2 = @[
+    self.row3 = @[
         [self button:@"复制" action:@selector(copyAll)],
         [self button:@"分享" action:@selector(shareLast)],
         [self button:@"清空事件" action:@selector(clearEvents)],
         [self button:@"关闭" action:@selector(close)],
     ];
-    for (UIButton *b in self.row2) [self.card addSubview:b];
+    for (UIButton *b in self.row3) [self.card addSubview:b];
 }
 
 - (UIButton *)button:(NSString *)title action:(SEL)sel {
@@ -228,7 +243,12 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
         self.row1[i].frame = CGRectMake(pad + i * (bw1 + gap), by, bw1, rowH);
     }
 
-    CGFloat ky = by + rowH + 8;
+    CGFloat byHome = by + rowH + 8;
+    for (NSUInteger i = 0; i < self.row2.count; i++) {
+        self.row2[i].frame = CGRectMake(pad + i * (bw1 + gap), byHome, bw1, rowH);
+    }
+
+    CGFloat ky = byHome + rowH + 8;
     self.keywordField.frame = CGRectMake(pad, ky, cw, 30);
 
     CGFloat bottomH = 34;
@@ -239,10 +259,10 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
     self.statusLabel.frame = CGRectMake(pad, ty + self.textView.frame.size.height + 4, cw, statusH);
 
-    CGFloat by2 = h - bottomH - 10;
-    CGFloat bw2 = (cw - gap * 3) / 4;
-    for (NSUInteger i = 0; i < self.row2.count; i++) {
-        self.row2[i].frame = CGRectMake(pad + i * (bw2 + gap), by2, bw2, bottomH);
+    CGFloat by3 = h - bottomH - 10;
+    CGFloat bw3 = (cw - gap * 3) / 4;
+    for (NSUInteger i = 0; i < self.row3.count; i++) {
+        self.row3[i].frame = CGRectMake(pad + i * (bw3 + gap), by3, bw3, bottomH);
     }
 }
 
@@ -321,6 +341,47 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     if (self.textView.text.length == 0) return;
     [UIPasteboard generalPasteboard].string = self.textView.text;
     self.statusLabel.text = [NSString stringWithFormat:@"已复制 %lu 字符到剪贴板", (unsigned long)self.textView.text.length];
+}
+
+#pragma mark 首页改造
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self refreshHomeButtons];
+}
+
+- (void)refreshHomeButtons {
+    BOOL on = [THSXHome enabled];
+    NSString *title = [NSString stringWithFormat:@"首页%@·%ld行", on ? @"✓" : @"✗", (long)[THSXHome rows]];
+    if (self.row2.count) [self.row2[0] setTitle:title forState:UIControlStateNormal];
+    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 底栏保留 首页/行情/自选/交易",
+                             on ? @"开" : @"关", (long)[THSXHome rows]];
+}
+
+- (void)toggleHome {
+    BOOL on = ![THSXHome enabled];
+    [THSXHome setEnabled:on];
+    if (on) [THSXHome applyNow];
+    else [THSXHome restorePage];
+    [self refreshHomeButtons];
+}
+
+- (void)rowsMinus {
+    [THSXHome setRows:[THSXHome rows] - 1];
+    if ([THSXHome enabled]) [THSXHome applyNow];
+    [self refreshHomeButtons];
+}
+
+- (void)rowsPlus {
+    [THSXHome setRows:[THSXHome rows] + 1];
+    if ([THSXHome enabled]) [THSXHome applyNow];
+    [self refreshHomeButtons];
+}
+
+- (void)applyHome {
+    if (![THSXHome enabled]) [THSXHome setEnabled:YES];
+    [THSXHome applyNow];
+    [self refreshHomeButtons];
 }
 
 - (void)clearEvents {
@@ -494,6 +555,9 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
         return;
     }
     gPanelWindow.hidden = NO;
+    if ([gPanelVC isKindOfClass:[THSXPanelVC class]]) {
+        [(THSXPanelVC *)gPanelVC refreshHomeButtons];
+    }
     [THSXDiag event:@"[THSX] panel opened"];
 }
 

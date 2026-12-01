@@ -7,6 +7,7 @@
 #import <UIKit/UIKit.h>
 #import "THSXDiag.h"
 #import "THSXPanel.h"
+#import "THSXHome.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
 
@@ -39,6 +40,11 @@
 
 @interface UIDevice (THSXJailbreak)
 - (BOOL)hx_isJailbroken;
+@end
+
+@interface HXGridAppDataService : NSObject
+- (void)setMaxShowCount:(long)count;
+- (long)getMaxShowCount;
 @end
 
 #pragma mark - 小工具
@@ -168,6 +174,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
     THSXLog(@"VC 出现 %@", THSXNameOf(self));
+    [THSXHome handleAppear:self];
 }
 
 - (void)viewDidDisappear:(BOOL)animated {
@@ -283,6 +290,28 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
+#pragma mark - 首页宫格：行数上限
+
+%hook HXGridAppDataService
+
+- (void)setMaxShowCount:(long)count {
+    // 首页宫格的 maxShowCount 决定"最多显示几个应用"（2 行 × 5 列 ≈ 10），
+    // 想放到 3~4 行就得把这个数量一起抬高；小的网格（count < 8）不动。
+    if (count >= 8 && [THSXHome enabled]) {
+        long cols = count / 2;
+        if (cols < 4) cols = 5;
+        long want = cols * [THSXHome rows];
+        if (want > count) {
+            THSXLog(@"GRID maxShowCount %ld -> %ld (rows=%ld)", count, want, (long)[THSXHome rows]);
+            %orig(want);
+            return;
+        }
+    }
+    %orig(count);
+}
+
+%end
+
 #pragma mark - 安全检测旁路（12.18.00 实测：实例检测与 safeExit 本来就是空实现，
 #pragma mark   但登录/交易流程会读 hx_isJailbroken，这里统一给 NO）
 
@@ -366,6 +395,10 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXPanel installWhenReady];
+        });
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [THSXHome startWatching];
         });
     }
 }

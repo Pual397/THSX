@@ -283,22 +283,35 @@ NSString *THSXMethodSignature(BOOL isClassMethod, const char *selName, const cha
 
 + (UIWindow *)keyWindow {
     UIApplication *app = [UIApplication sharedApplication];
+    NSMutableArray<UIWindow *> *candidates = [NSMutableArray array];
     if (@available(iOS 13.0, *)) {
         for (UIScene *scene in app.connectedScenes) {
             if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-            for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-                if ([self isOwnWindow:w]) continue;
-                if (w.isKeyWindow) return w;
-            }
+            [candidates addObjectsFromArray:((UIWindowScene *)scene).windows];
         }
     }
-    for (UIWindow *w in [self appWindows]) {
-        if (w.isKeyWindow) return w;
+    if (candidates.count == 0) [candidates addObjectsFromArray:app.windows];
+
+    UIWindow *fallback = nil;
+    for (UIWindow *w in candidates) {
+        if ([self isOwnWindow:w] || w.hidden) continue;
+        NSString *rootName = THSXNameOf(w.rootViewController).lowercaseString;
+        // 键盘窗口 / 推送窗口 / 编辑浮层会抢走 isKeyWindow，跳过
+        if ([rootName containsString:@"inputwindow"] ||
+            [rootName containsString:@"texteffects"] ||
+            [rootName containsString:@"editingoverlay"] ||
+            [rootName containsString:@"pushwindow"]) continue;
+        if (w.windowLevel == UIWindowLevelNormal) {
+            if (w.isKeyWindow) return w;
+            if (!fallback) fallback = w;
+        }
     }
-    for (UIWindow *w in [self appWindows]) {
-        if (!w.hidden) return w;
+    if (fallback) return fallback;
+    for (UIWindow *w in candidates) {
+        if ([self isOwnWindow:w] || w.hidden) continue;
+        return w;
     }
-    return [self appWindows].firstObject;
+    return nil;
 }
 
 #pragma mark VC 收集
