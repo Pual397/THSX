@@ -191,7 +191,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.textView.layer.cornerRadius = 8;
     self.textView.text = @"抓取后会生成 txt 文件并自动弹出分享菜单（可 AirDrop / 存到「文件」/ 发微信）。\n"
                           "「抓现场」全量层级；「底栏诊断」只导 TabBarControllerEx 状态；「只抓底栏」只导底栏相关。\n"
-                          "第二行是首页改造：首页✓ 开关、行数-/+ 调整宫格行数、应用 立即重排。\n"
+                          "第二行是首页改造：首页✓ 开关、行数-/+ 调整宫格行数（数据不够会自动收敛）、应用 立即重排。\n"
                           "长按悬浮球 = 直接抓全量并分享。文件在 App 的 Documents/THSX/ 目录。";
     [self.card addSubview:self.textView];
 
