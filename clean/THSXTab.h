@@ -13,6 +13,9 @@
 /// 只隐藏底栏里不在白名单的「格子视图」，viewControllers 保持原样（避免下标错位）
 + (void)applyTabBarItemVisibility;
 
+/// 底栏外观：Documents/THSX/tabbar.txt -> normal / transparent(默认) / hidden
++ (void)applyTabBarAppearance;
+
 /// 在 vcs 里找标题包含 text 的下标（找不到返回 -1）
 + (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray<UIViewController *> *)vcs;
 

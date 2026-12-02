@@ -12,6 +12,17 @@ static NSTimeInterval gStartTime = 0;
 static NSInteger gHiddenCards = 0;
 static NSInteger gTickCount = 0;
 
+@interface THSXHQ ()
++ (NSString *)tabBarMode;
++ (BOOL)containsTabItem:(UIView *)view depth:(NSInteger)depth;
++ (void)setItemContentHidden:(BOOL)hidden inView:(UIView *)view depth:(NSInteger)depth;
++ (UIView *)tabBarViewOf:(UIViewController *)tabVC;
++ (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
++ (void)applyTabBarItemVisibility;
++ (void)applyTabBarAppearance;
++ (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray *)vcs;
+@end
+
 @implementation THSXHQ
 
 #pragma mark - 工具
@@ -128,6 +139,87 @@ static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
     [self applyVisibilityIn:bar depth:0];
 }
 
+#pragma mark - 底栏外观（透明 / 全隐藏）
+
++ (NSString *)tabBarMode {
+    NSString *path = [THSXTabConfigDir() stringByAppendingPathComponent:@"tabbar.txt"];
+    NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    s = [[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
+    if (!s.length) return @"hidden";
+    return s;
+}
+
++ (BOOL)containsTabItem:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return NO;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) return YES;
+    for (UIView *sub in view.subviews) {
+        if ([self containsTabItem:sub depth:depth + 1]) return YES;
+    }
+    return NO;
+}
+
++ (void)setItemContentHidden:(BOOL)hidden inView:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+        if (hidden && view.backgroundColor && ![view.backgroundColor isEqual:[UIColor clearColor]]) {
+            view.backgroundColor = [UIColor clearColor];
+        }
+        for (UIView *sub in view.subviews) {
+            if ([sub isKindOfClass:[UIControl class]]) continue;
+            if (sub.hidden != hidden) sub.hidden = hidden;
+        }
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        [self setItemContentHidden:hidden inView:sub depth:depth + 1];
+    }
+}
+
++ (UIView *)tabBarViewOf:(UIViewController *)tabVC {
+    if (!tabVC) return nil;
+    UIView *bar = nil;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        bar = fn(tabVC, sel);
+    }
+    if (![bar isKindOfClass:[UIView class]] || bar.bounds.size.height < 20) bar = tabVC.view;
+    return bar;
+}
+
++ (void)applyTabBarAppearance {
+    NSString *mode = [self tabBarMode];
+    if ([mode isEqualToString:@"normal"]) return;
+
+    UIWindow *key = [THSXDiag keyWindow];
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (!tabVC) return;
+    UIView *bar = [self tabBarViewOf:tabVC];
+    if (!bar) return;
+
+    if (bar.backgroundColor && ![bar.backgroundColor isEqual:[UIColor clearColor]]) {
+        bar.backgroundColor = [UIColor clearColor];
+    }
+
+    for (UIView *sub in bar.subviews) {
+        if ([sub isKindOfClass:[UIControl class]]) continue;
+        if ([self containsTabItem:sub depth:0]) continue;
+        if ([sub isKindOfClass:[UIImageView class]] || [sub isKindOfClass:[UIVisualEffectView class]]) {
+            if (!sub.hidden) sub.hidden = YES;
+        } else if (sub.bounds.size.height > 0 && sub.bounds.size.height < 3.0) {
+            if (!sub.hidden) sub.hidden = YES;
+        } else {
+            sub.backgroundColor = [UIColor clearColor];
+        }
+    }
+
+    BOOL hideIcons = [mode isEqualToString:@"hidden"];
+    [self setItemContentHidden:hideIcons inView:bar depth:0];
+}
+
 #pragma mark - 行情页清理
 
 + (void)cleanView:(UIView *)view {
@@ -193,6 +285,7 @@ static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
             dispatch_source_set_event_handler(gWatchTimer, ^{
                 [self applyDefaultTabIfNeeded];
                 [self applyTabBarItemVisibility];
+                [self applyTabBarAppearance];
                 gTickCount++;
                 if (gTickCount % 2 == 0) [self cleanNow];   // 清卡片约 0.8s 一次
             });
