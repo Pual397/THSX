@@ -6,6 +6,8 @@
 #import "THSXTab.h"
 #import "THSXCore.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
+#import <math.h>
 
 static dispatch_source_t gTabTimer = nil;
 static BOOL gDefaultTabApplied = NO;
@@ -17,6 +19,10 @@ static NSTimeInterval gStartTime = 0;
 + (void)setItemContentHidden:(BOOL)hidden inView:(UIView *)view depth:(NSInteger)depth;
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
 + (UIView *)tabBarViewOf:(UIViewController *)tabVC;
++ (void)clearBarBackground:(UIView *)bar;
++ (void)extendChildViewsIn:(UITabBarController *)tc;
++ (void)installSwipeOnBar:(UIView *)bar;
++ (void)onSwipe:(UISwipeGestureRecognizer *)g;
 @end
 
 @implementation THSXTab
@@ -166,29 +172,138 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     if (!key) return;
     UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
     if (!tabVC) return;
+
     UIView *bar = [self tabBarViewOf:tabVC];
-    if (!bar) return;
+    if (bar) {
+        [self clearBarBackground:bar];
 
-    if (bar.backgroundColor && ![bar.backgroundColor isEqual:[UIColor clearColor]]) {
-        bar.backgroundColor = [UIColor clearColor];
-        THSXLog(@"TAB 底栏背景透明");
-    }
-
-    // 隐藏背景图/毛玻璃/分割线，但不动包含格子视图的容器
-    for (UIView *sub in bar.subviews) {
-        if ([sub isKindOfClass:[UIControl class]]) continue;
-        if ([self containsTabItem:sub depth:0]) continue;
-        if ([sub isKindOfClass:[UIImageView class]] || [sub isKindOfClass:[UIVisualEffectView class]]) {
-            if (!sub.hidden) sub.hidden = YES;
-        } else if (sub.bounds.size.height > 0 && sub.bounds.size.height < 3.0) {
-            if (!sub.hidden) sub.hidden = YES;      // 顶部分割线
-        } else {
-            sub.backgroundColor = [UIColor clearColor];
+        for (UIView *sub in bar.subviews) {
+            if ([sub isKindOfClass:[UIControl class]]) continue;
+            if ([self containsTabItem:sub depth:0]) continue;
+            if ([sub isKindOfClass:[UIImageView class]] || [sub isKindOfClass:[UIVisualEffectView class]]) {
+                if (!sub.hidden) sub.hidden = YES;
+            } else if (sub.bounds.size.height > 0 && sub.bounds.size.height < 3.0) {
+                if (!sub.hidden) sub.hidden = YES;      // 顶部分割线
+            } else {
+                sub.backgroundColor = [UIColor clearColor];
+                sub.opaque = NO;
+            }
         }
+
+        BOOL hideIcons = [mode isEqualToString:@"hidden"];
+        [self setItemContentHidden:hideIcons inView:bar depth:0];
+        [self installSwipeOnBar:bar];
     }
 
-    BOOL hideIcons = [mode isEqualToString:@"hidden"];
-    [self setItemContentHidden:hideIcons inView:bar depth:0];
+    if ([tabVC isKindOfClass:[UITabBarController class]]) {
+        UITabBarController *tc = (UITabBarController *)tabVC;
+
+        // 标准 UITabBar 也彻底清掉（有的页面会把它重新显示出来）
+        UITabBar *std = tc.tabBar;
+        if (std) {
+            if (std.backgroundImage.size.height > 0) std.backgroundImage = [UIImage new];
+            if (std.shadowImage.size.height > 0) std.shadowImage = [UIImage new];
+            std.translucent = YES;
+            std.backgroundColor = [UIColor clearColor];
+            std.barTintColor = nil;
+            std.opaque = NO;
+        }
+
+        // 页面高度延伸到底（底栏不透明时页面只有 849，底部是父容器底色）
+        [self extendChildViewsIn:tc];
+    }
+}
+
++ (void)clearBarBackground:(UIView *)bar {
+    if (!bar) return;
+    BOOL dirty = NO;
+    if (![bar.backgroundColor isEqual:[UIColor clearColor]]) {
+        bar.backgroundColor = [UIColor clearColor];
+        dirty = YES;
+    }
+    if (bar.opaque) {
+        bar.opaque = NO;
+        dirty = YES;
+    }
+    if (bar.layer.backgroundColor != NULL) {
+        bar.layer.backgroundColor = NULL;
+        dirty = YES;
+    }
+    // 有些自定义底栏把背景图放在 KVC 属性上
+    if ([bar respondsToSelector:NSSelectorFromString(@"backgroundImage")]) {
+        @try {
+            id img = [bar valueForKey:@"backgroundImage"];
+            if (img) {
+                [bar setValue:nil forKey:@"backgroundImage"];
+                dirty = YES;
+            }
+        } @catch (NSException *e) {}
+    }
+    if (dirty) THSXLog(@"TAB 底栏背景已清空（%@）", THSXNameOf(bar));
+}
+
++ (void)extendChildViewsIn:(UITabBarController *)tc {
+    CGRect b = tc.view.bounds;
+    if (b.size.height < 100) return;
+    for (UIViewController *child in tc.viewControllers) {
+        if (!child.isViewLoaded) continue;
+        UIView *v = child.view;
+        if (fabs(v.frame.size.height - b.size.height) < 0.5) continue;
+        v.frame = b;
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        THSXLog(@"TAB 页面延伸到底部 %.0f（%@）", b.size.height, THSXNameOf(child));
+    }
+}
+
+#pragma mark - 左右滑动切页
+
++ (void)installSwipeOnBar:(UIView *)bar {
+    if (!bar) return;
+    static const void *kSwipeKey = &kSwipeKey;
+    if (objc_getAssociatedObject(bar, kSwipeKey)) return;
+
+    UISwipeGestureRecognizer *left = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
+    left.direction = UISwipeGestureRecognizerDirectionLeft;
+    left.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:left];
+
+    UISwipeGestureRecognizer *right = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
+    right.direction = UISwipeGestureRecognizerDirectionRight;
+    right.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:right];
+
+    objc_setAssociatedObject(bar, kSwipeKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    THSXLog(@"TAB 已在底栏安装左右滑动切页");
+}
+
++ (void)onSwipe:(UISwipeGestureRecognizer *)g {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (![tabVC isKindOfClass:[UITabBarController class]]) return;
+
+    UITabBarController *tc = (UITabBarController *)tabVC;
+    NSArray<UIViewController *> *vcs = tc.viewControllers;
+    NSArray<NSString *> *keep = [self keepTitles];
+
+    NSMutableArray<NSNumber *> *visible = [NSMutableArray array];
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+        NSString *title = vcs[i].tabBarItem.title ?: vcs[i].title;
+        if (THSXTitleMatches(title ?: @"", keep)) [visible addObject:@(i)];
+    }
+    if (visible.count < 2) return;
+
+    NSInteger cur = (NSInteger)tc.selectedIndex;
+    NSInteger pos = (NSInteger)[visible indexOfObject:@(cur)];
+    if (pos == NSNotFound) pos = 0;
+
+    NSInteger next = (g.direction == UISwipeGestureRecognizerDirectionRight) ? pos - 1 : pos + 1;
+    if (next < 0) next = (NSInteger)visible.count - 1;
+    if (next >= (NSInteger)visible.count) next = 0;
+
+    NSUInteger target = visible[(NSUInteger)next].unsignedIntegerValue;
+    THSXLog(@"TAB 滑动切页 %ld -> %lu", (long)cur, (unsigned long)target);
+    tc.selectedIndex = target;
 }
 
 + (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray<UIViewController *> *)vcs {    for (NSUInteger i = 0; i < vcs.count; i++) {

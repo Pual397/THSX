@@ -5,6 +5,8 @@
 #import "THSXHQ.h"
 #import "THSXDiag.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
+#import <math.h>
 
 static dispatch_source_t gWatchTimer = nil;
 static BOOL gDefaultTabApplied = NO;
@@ -20,6 +22,10 @@ static NSInteger gTickCount = 0;
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
 + (void)applyTabBarItemVisibility;
 + (void)applyTabBarAppearance;
++ (void)clearBarBackground:(UIView *)bar;
++ (void)extendChildViewsIn:(UITabBarController *)tc;
++ (void)installSwipeOnBar:(UIView *)bar;
++ (void)onSwipe:(UISwipeGestureRecognizer *)g;
 + (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray *)vcs;
 @end
 
@@ -197,27 +203,122 @@ static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
     if (!key) return;
     UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
     if (!tabVC) return;
+
     UIView *bar = [self tabBarViewOf:tabVC];
-    if (!bar) return;
+    if (bar) {
+        [self clearBarBackground:bar];
 
-    if (bar.backgroundColor && ![bar.backgroundColor isEqual:[UIColor clearColor]]) {
-        bar.backgroundColor = [UIColor clearColor];
-    }
-
-    for (UIView *sub in bar.subviews) {
-        if ([sub isKindOfClass:[UIControl class]]) continue;
-        if ([self containsTabItem:sub depth:0]) continue;
-        if ([sub isKindOfClass:[UIImageView class]] || [sub isKindOfClass:[UIVisualEffectView class]]) {
-            if (!sub.hidden) sub.hidden = YES;
-        } else if (sub.bounds.size.height > 0 && sub.bounds.size.height < 3.0) {
-            if (!sub.hidden) sub.hidden = YES;
-        } else {
-            sub.backgroundColor = [UIColor clearColor];
+        for (UIView *sub in bar.subviews) {
+            if ([sub isKindOfClass:[UIControl class]]) continue;
+            if ([self containsTabItem:sub depth:0]) continue;
+            if ([sub isKindOfClass:[UIImageView class]] || [sub isKindOfClass:[UIVisualEffectView class]]) {
+                if (!sub.hidden) sub.hidden = YES;
+            } else if (sub.bounds.size.height > 0 && sub.bounds.size.height < 3.0) {
+                if (!sub.hidden) sub.hidden = YES;
+            } else {
+                sub.backgroundColor = [UIColor clearColor];
+                sub.opaque = NO;
+            }
         }
+
+        BOOL hideIcons = [mode isEqualToString:@"hidden"];
+        [self setItemContentHidden:hideIcons inView:bar depth:0];
+        [self installSwipeOnBar:bar];
     }
 
-    BOOL hideIcons = [mode isEqualToString:@"hidden"];
-    [self setItemContentHidden:hideIcons inView:bar depth:0];
+    if ([tabVC isKindOfClass:[UITabBarController class]]) {
+        UITabBarController *tc = (UITabBarController *)tabVC;
+        UITabBar *std = tc.tabBar;
+        if (std) {
+            if (std.backgroundImage.size.height > 0) std.backgroundImage = [UIImage new];
+            if (std.shadowImage.size.height > 0) std.shadowImage = [UIImage new];
+            std.translucent = YES;
+            std.backgroundColor = [UIColor clearColor];
+            std.barTintColor = nil;
+            std.opaque = NO;
+        }
+        [self extendChildViewsIn:tc];
+    }
+}
+
++ (void)clearBarBackground:(UIView *)bar {
+    if (!bar) return;
+    BOOL dirty = NO;
+    if (![bar.backgroundColor isEqual:[UIColor clearColor]]) {
+        bar.backgroundColor = [UIColor clearColor];
+        dirty = YES;
+    }
+    if (bar.opaque) { bar.opaque = NO; dirty = YES; }
+    if (bar.layer.backgroundColor != NULL) { bar.layer.backgroundColor = NULL; dirty = YES; }
+    if ([bar respondsToSelector:NSSelectorFromString(@"backgroundImage")]) {
+        @try {
+            id img = [bar valueForKey:@"backgroundImage"];
+            if (img) { [bar setValue:nil forKey:@"backgroundImage"]; dirty = YES; }
+        } @catch (NSException *e) {}
+    }
+    if (dirty) THSXLog(@"TAB 底栏背景已清空（%@）", THSXNameOf(bar));
+}
+
++ (void)extendChildViewsIn:(UITabBarController *)tc {
+    CGRect b = tc.view.bounds;
+    if (b.size.height < 100) return;
+    for (UIViewController *child in tc.viewControllers) {
+        if (!child.isViewLoaded) continue;
+        UIView *v = child.view;
+        if (fabs(v.frame.size.height - b.size.height) < 0.5) continue;
+        v.frame = b;
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        THSXLog(@"TAB 页面延伸到底部 %.0f（%@）", b.size.height, THSXNameOf(child));
+    }
+}
+
++ (void)installSwipeOnBar:(UIView *)bar {
+    if (!bar) return;
+    static const void *kSwipeKey = &kSwipeKey;
+    if (objc_getAssociatedObject(bar, kSwipeKey)) return;
+
+    UISwipeGestureRecognizer *left = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
+    left.direction = UISwipeGestureRecognizerDirectionLeft;
+    left.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:left];
+
+    UISwipeGestureRecognizer *right = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
+    right.direction = UISwipeGestureRecognizerDirectionRight;
+    right.cancelsTouchesInView = NO;
+    [bar addGestureRecognizer:right];
+
+    objc_setAssociatedObject(bar, kSwipeKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    THSXLog(@"TAB 已在底栏安装左右滑动切页");
+}
+
++ (void)onSwipe:(UISwipeGestureRecognizer *)g {
+    UIWindow *key = [THSXDiag keyWindow];
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (![tabVC isKindOfClass:[UITabBarController class]]) return;
+
+    UITabBarController *tc = (UITabBarController *)tabVC;
+    NSArray<UIViewController *> *vcs = tc.viewControllers;
+    NSArray<NSString *> *keep = THSXKeepTitlesHQ();
+
+    NSMutableArray<NSNumber *> *visible = [NSMutableArray array];
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+        NSString *title = vcs[i].tabBarItem.title ?: vcs[i].title;
+        if (THSXTitleMatchesHQ(title ?: @"", keep)) [visible addObject:@(i)];
+    }
+    if (visible.count < 2) return;
+
+    NSInteger cur = (NSInteger)tc.selectedIndex;
+    NSInteger pos = (NSInteger)[visible indexOfObject:@(cur)];
+    if (pos == NSNotFound) pos = 0;
+
+    NSInteger next = (g.direction == UISwipeGestureRecognizerDirectionRight) ? pos - 1 : pos + 1;
+    if (next < 0) next = (NSInteger)visible.count - 1;
+    if (next >= (NSInteger)visible.count) next = 0;
+
+    NSUInteger target = visible[(NSUInteger)next].unsignedIntegerValue;
+    THSXLog(@"TAB 滑动切页 %ld -> %lu", (long)cur, (unsigned long)target);
+    tc.selectedIndex = target;
 }
 
 #pragma mark - 行情页清理
