@@ -23,7 +23,7 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = THSX
 
-THSX_FILES = Tweak.xm THSXCore.m THSXTab.m THSXTools.m
+THSX_FILES = Tweak.xm THSXCore.m THSXTab.m THSXTools.m THSXStockBar.m
 THSX_CFLAGS = -fobjc-arc -w
 THSX_FRAMEWORKS = UIKit Foundation QuartzCore
 
