@@ -12,12 +12,6 @@
 
 #pragma mark - App 私有类声明（只为编译期类型）
 
-@interface HXStockDetailBottomMenuOperationPanelHandler : NSObject
-- (void)loadWithStockDetailContextModel:(id)model;
-@end
-
-@interface HXFenshiKlineNewOperationPanel : UIViewController
-@end
 
 @interface TabBarControllerEx : UITabBarController
 - (void)updateTabbar;
@@ -145,31 +139,12 @@
 
 %end
 
-#pragma mark - 股票详情页底栏（社区 -> 笔记 / 条件单）
-
-%hook HXStockDetailBottomMenuOperationPanelHandler
-
-- (void)loadWithStockDetailContextModel:(id)model {
-    %orig;
-    [THSXStockBar setHandler:self];
-}
-
-%end
-
-%hook HXFenshiKlineNewOperationPanel
-
-- (void)viewDidLoad {
-    %orig;
-    [THSXStockBar cachePanel:self];
-}
-
-%end
 
 #pragma mark - 启动
 
 %ctor {
     @autoreleasepool {
-        NSLog(@"[THSX] clean 1.4.0 loaded");
+        NSLog(@"[THSX] clean 1.4.1 loaded");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXTab startDefaultTabWatching];
