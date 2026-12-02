@@ -25,6 +25,51 @@ static NSTimeInterval gStartTime = 0;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
 @end
 
+// 底部留给 Home 指示条的高度：这个范围内的滑动不拦，交给系统
+static CGFloat THSXSwipeReservedBottom(void) {
+    static CGFloat cached = -1;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (cached >= 0 && now - cachedAt < 2.0) return cached;
+
+    CGFloat reserved = 44.0;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) doc = NSTemporaryDirectory();
+    NSString *path = [[doc stringByAppendingPathComponent:@"THSX"] stringByAppendingPathComponent:@"swipe-bottom.txt"];
+    NSString *cfg = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (cfg.length) {
+        CGFloat x = [[cfg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] floatValue];
+        if (x >= 0 && x <= 120) reserved = x;
+    }
+    cached = reserved;
+    cachedAt = now;
+    return reserved;
+}
+
+@interface THSXSwipeGate : NSObject <UIGestureRecognizerDelegate>
++ (instancetype)shared;
+@end
+
+@implementation THSXSwipeGate
+
++ (instancetype)shared {
+    static THSXSwipeGate *gate = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ gate = [[THSXSwipeGate alloc] init]; });
+    return gate;
+}
+
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)touch {
+    UIView *view = g.view;
+    if (!view) return YES;
+    CGPoint p = [touch locationInView:view];
+    CGFloat reserved = THSXSwipeReservedBottom();
+    if (reserved > 0 && p.y > view.bounds.size.height - reserved) return NO;   // 交给 Home 手势
+    return YES;
+}
+
+@end
+
 @implementation THSXTab
 
 #pragma mark - 白名单
@@ -257,6 +302,7 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 
 #pragma mark - 左右滑动切页
 
+
 + (void)installSwipeOnBar:(UIView *)bar {
     if (!bar) return;
     static const void *kSwipeKey = &kSwipeKey;
@@ -265,15 +311,17 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     UISwipeGestureRecognizer *left = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
     left.direction = UISwipeGestureRecognizerDirectionLeft;
     left.cancelsTouchesInView = NO;
+    left.delegate = [THSXSwipeGate shared];
     [bar addGestureRecognizer:left];
 
     UISwipeGestureRecognizer *right = [[UISwipeGestureRecognizer alloc] initWithTarget:self action:@selector(onSwipe:)];
     right.direction = UISwipeGestureRecognizerDirectionRight;
     right.cancelsTouchesInView = NO;
+    right.delegate = [THSXSwipeGate shared];
     [bar addGestureRecognizer:right];
 
     objc_setAssociatedObject(bar, kSwipeKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    THSXLog(@"TAB 已在底栏安装左右滑动切页");
+    THSXLog(@"TAB 已在底栏安装左右滑动切页（底部 %.0fpt 留给 Home 手势）", THSXSwipeReservedBottom());
 }
 
 + (void)onSwipe:(UISwipeGestureRecognizer *)g {
