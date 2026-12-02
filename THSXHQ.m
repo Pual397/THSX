@@ -14,6 +14,29 @@ static NSInteger gTickCount = 0;
 
 @implementation THSXHQ
 
+#pragma mark - 工具
+
+static UIView *THSXAncestorNamed(UIView *view, NSString *fragment) {
+    UIView *p = view;
+    NSInteger guard = 0;
+    while (p && guard++ < 40) {
+        if ([THSXNameOf(p) containsString:fragment]) return p;
+        p = p.superview;
+    }
+    return nil;
+}
+
+static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger depth) {
+    if (!vc || depth > 10) return nil;
+    if ([vc isKindOfClass:NSClassFromString(@"TabBarControllerEx")]) return vc;
+    if ([vc isKindOfClass:[UITabBarController class]]) return vc;
+    for (UIViewController *child in vc.childViewControllers) {
+        UIViewController *r = THSXFindTabController(child, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
 #pragma mark - 底栏：只隐藏格子视图
 
 static NSString *THSXTabConfigDir(void) {
@@ -103,29 +126,6 @@ static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
     }
     if (![bar isKindOfClass:[UIView class]] || bar.bounds.size.height < 20) bar = tabVC.view;
     [self applyVisibilityIn:bar depth:0];
-}
-
-#pragma mark - 工具
-
-static UIView *THSXAncestorNamed(UIView *view, NSString *fragment) {
-    UIView *p = view;
-    NSInteger guard = 0;
-    while (p && guard++ < 40) {
-        if ([THSXNameOf(p) containsString:fragment]) return p;
-        p = p.superview;
-    }
-    return nil;
-}
-
-static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger depth) {
-    if (!vc || depth > 10) return nil;
-    if ([vc isKindOfClass:NSClassFromString(@"TabBarControllerEx")]) return vc;
-    if ([vc isKindOfClass:[UITabBarController class]]) return vc;
-    for (UIViewController *child in vc.childViewControllers) {
-        UIViewController *r = THSXFindTabController(child, depth + 1);
-        if (r) return r;
-    }
-    return nil;
 }
 
 #pragma mark - 行情页清理
