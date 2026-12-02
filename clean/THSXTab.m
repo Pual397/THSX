@@ -1,9 +1,11 @@
 //
 //  THSXTab.m
+//  底栏：只隐藏不在白名单的「格子视图」，VC 数组保持原样（下标与 App 一致）
 //
 
 #import "THSXTab.h"
 #import "THSXCore.h"
+#import <objc/message.h>
 
 static dispatch_source_t gTabTimer = nil;
 static BOOL gDefaultTabApplied = NO;
@@ -57,59 +59,65 @@ static BOOL THSXTitleMatches(NSString *title, NSArray<NSString *> *whitelist) {
     return NO;
 }
 
-static NSString *THSXTabTitleOf(UIViewController *vc) {
-    NSString *t = vc.tabBarItem.title;
-    if (!t.length) t = vc.title;
-    if (!t.length && [vc isKindOfClass:[UINavigationController class]]) {
-        t = ((UINavigationController *)vc).topViewController.title;
+static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
+    if (!view || depth > 5) return nil;
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
+        return ((UILabel *)view).text;
     }
-    return t ?: @"";
+    for (UIView *sub in view.subviews) {
+        NSString *t = THSXLabelTextIn(sub, depth + 1);
+        if (t.length) return t;
+    }
+    return nil;
 }
 
-#pragma mark - 裁剪
++ (UIView *)tabBarViewOf:(UIViewController *)tabVC {
+    if (!tabVC) return nil;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        UIView *bar = fn(tabVC, sel);
+        if ([bar isKindOfClass:[UIView class]] && bar.bounds.size.height > 20) return bar;
+    }
+    return tabVC.view;
+}
 
-+ (NSArray *)filterViewControllers:(NSArray *)vcs tag:(NSString *)tag {
-    if (![vcs isKindOfClass:[NSArray class]] || vcs.count == 0) return vcs;
-    NSArray<NSString *> *keep = [self keepTitles];
+#pragma mark - 只隐藏格子（不动 VC 数组）
 
-    NSMutableArray *kept = [NSMutableArray array];
-    NSMutableArray<NSString *> *titles = [NSMutableArray array];
-    for (id obj in vcs) {
-        if (![obj isKindOfClass:[UIViewController class]]) {
-            [kept addObject:obj];
-            continue;
++ (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+        NSString *title = THSXLabelTextIn(view, 0);
+        BOOL keep = THSXTitleMatches(title ?: @"", [self keepTitles]);
+        if (view.hidden == keep) {
+            view.hidden = !keep;
+            THSXLog(@"TAB 格子「%@」%@", title ?: @"?", keep ? @"显示" : @"隐藏");
         }
-        NSString *title = THSXTabTitleOf(obj);
-        [titles addObject:[NSString stringWithFormat:@"%@(%@)", THSXNameOf(obj), title]];
-        if (THSXTitleMatches(title, keep)) [kept addObject:obj];
+        return;
     }
-
-    if (kept.count < 2 || kept.count >= vcs.count) {
-        THSXLog(@"TAB 裁剪跳过[%@]：原 %lu 个 [%@]，命中 %lu，白名单=%@",
-                tag, (unsigned long)vcs.count, [titles componentsJoinedByString:@", "],
-                (unsigned long)kept.count, [keep componentsJoinedByString:@"/"]);
-        return vcs;
+    for (UIView *sub in view.subviews) {
+        [self applyVisibilityIn:sub depth:depth + 1];
     }
-
-    THSXLog(@"TAB 裁剪[%@]：%lu -> %lu，白名单=%@，原=[%@]",
-            tag, (unsigned long)vcs.count, (unsigned long)kept.count,
-            [keep componentsJoinedByString:@"/"], [titles componentsJoinedByString:@", "]);
-    return [kept copy];
 }
 
-+ (NSArray *)filterItems:(NSArray *)items tag:(NSString *)tag {
-    if (![items isKindOfClass:[NSArray class]] || items.count == 0) return items;
-    NSArray<NSString *> *keep = [self keepTitles];
++ (void)applyTabBarItemVisibility {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (!tabVC) return;
+    UIView *bar = [self tabBarViewOf:tabVC];
+    if (!bar) return;
+    [self applyVisibilityIn:bar depth:0];
+}
 
-    NSMutableArray *kept = [NSMutableArray array];
-    for (id obj in items) {
-        NSString *title = [obj isKindOfClass:[UITabBarItem class]] ? ((UITabBarItem *)obj).title : @"";
-        if (THSXTitleMatches(title ?: @"", keep)) [kept addObject:obj];
++ (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray<UIViewController *> *)vcs {
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+        UIViewController *vc = vcs[i];
+        NSString *title = vc.tabBarItem.title ?: vc.title;
+        if ([title isKindOfClass:[NSString class]] && [title containsString:text]) return (NSInteger)i;
     }
-    if (kept.count < 2 || kept.count >= items.count) return items;
-    THSXLog(@"TAB 裁 item[%@]：%lu -> %lu", tag,
-            (unsigned long)items.count, (unsigned long)kept.count);
-    return [kept copy];
+    return -1;
 }
 
 #pragma mark - 默认页
@@ -129,20 +137,15 @@ static NSString *THSXTabTitleOf(UIViewController *vc) {
     NSArray<UIViewController *> *vcs = tc.viewControllers;
     if (vcs.count < 2) return;
 
-    for (NSUInteger i = 0; i < vcs.count; i++) {
-        UIViewController *vc = vcs[i];
-        NSString *title = vc.tabBarItem.title ?: vc.title;
-        if (![title isKindOfClass:[NSString class]] || ![title containsString:@"自选"]) continue;
-
-        if (tc.selectedIndex == i) {
-            gDefaultTabApplied = YES;
-            THSXLog(@"TAB 已在自选页（index=%lu）", (unsigned long)i);
-            return;
-        }
-        [tc setSelectedIndex:i];
-        THSXLog(@"TAB 默认切到自选页（index=%lu）", (unsigned long)i);
+    NSInteger idx = [self indexOfTabContaining:@"自选" in:vcs];
+    if (idx < 0) return;
+    if ((NSInteger)tc.selectedIndex == idx) {
+        gDefaultTabApplied = YES;
+        THSXLog(@"TAB 已在自选页（index=%ld）", (long)idx);
         return;
     }
+    [tc setSelectedIndex:(NSUInteger)idx];
+    THSXLog(@"TAB 默认切到自选页（index=%ld）", (long)idx);
 }
 
 + (void)startDefaultTabWatching {
@@ -154,10 +157,11 @@ static NSString *THSXTabTitleOf(UIViewController *vc) {
             gTabTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
             dispatch_source_set_timer(gTabTimer,
                                       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
-                                      (uint64_t)(0.4 * NSEC_PER_SEC),
+                                      (uint64_t)(0.8 * NSEC_PER_SEC),
                                       (uint64_t)(0.1 * NSEC_PER_SEC));
             dispatch_source_set_event_handler(gTabTimer, ^{
                 [self applyDefaultTabIfNeeded];
+                [self applyTabBarItemVisibility];
             });
             dispatch_resume(gTabTimer);
         });

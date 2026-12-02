@@ -13,4 +13,10 @@
 /// 立刻清理一次（调试用）
 + (void)cleanNow;
 
+/// 只隐藏底栏里不在白名单的格子视图（VC 数组保持原样，避免下标错位）
++ (void)applyTabBarItemVisibility;
+
+/// 在 vcs 里找标题包含 text 的下标（找不到返回 -1）
++ (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray *)vcs;
+
 @end

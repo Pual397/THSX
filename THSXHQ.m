@@ -14,6 +14,97 @@ static NSInteger gTickCount = 0;
 
 @implementation THSXHQ
 
+#pragma mark - 底栏：只隐藏格子视图
+
+static NSString *THSXTabConfigDir(void) {
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) doc = NSTemporaryDirectory();
+    NSString *dir = [doc stringByAppendingPathComponent:@"THSX"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir
+                              withIntermediateDirectories:YES
+                                               attributes:nil
+                                                    error:NULL];
+    return dir;
+}
+
+static NSArray<NSString *> *THSXKeepTitlesHQ(void) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    NSString *path = [THSXTabConfigDir() stringByAppendingPathComponent:@"keep-tabs.txt"];
+    NSString *content = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (content.length) {
+        for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
+            NSString *t = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (!t.length || [t hasPrefix:@"#"]) continue;
+            [out addObject:t];
+        }
+    }
+    if (out.count == 0) [out addObjectsFromArray:@[@"行情", @"自选", @"交易"]];
+    return out;
+}
+
+static BOOL THSXTitleMatchesHQ(NSString *title, NSArray<NSString *> *whitelist) {
+    if (!title.length) return NO;
+    for (NSString *w in whitelist) {
+        if ([title isEqualToString:w] || [title containsString:w]) return YES;
+    }
+    return NO;
+}
+
+static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
+    if (!view || depth > 5) return nil;
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
+        return ((UILabel *)view).text;
+    }
+    for (UIView *sub in view.subviews) {
+        NSString *t = THSXLabelTextInHQ(sub, depth + 1);
+        if (t.length) return t;
+    }
+    return nil;
+}
+
++ (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray *)vcs {
+    for (NSUInteger i = 0; i < vcs.count; i++) {
+        id vc = vcs[i];
+        if (![vc isKindOfClass:[UIViewController class]]) continue;
+        NSString *title = ((UIViewController *)vc).tabBarItem.title ?: ((UIViewController *)vc).title;
+        if ([title isKindOfClass:[NSString class]] && [title containsString:text]) return (NSInteger)i;
+    }
+    return -1;
+}
+
++ (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 4) return;
+    NSString *name = THSXNameOf(view);
+    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+        NSString *title = THSXLabelTextInHQ(view, 0);
+        BOOL keep = THSXTitleMatchesHQ(title ?: @"", THSXKeepTitlesHQ());
+        if (view.hidden == keep) {
+            view.hidden = !keep;
+            THSXLog(@"TAB 格子「%@」%@", title ?: @"?", keep ? @"显示" : @"隐藏");
+        }
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        [self applyVisibilityIn:sub depth:depth + 1];
+    }
+}
+
++ (void)applyTabBarItemVisibility {
+    UIWindow *key = [THSXDiag keyWindow];
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    if (!tabVC) return;
+
+    UIView *bar = nil;
+    SEL sel = NSSelectorFromString(@"tabView");
+    if ([tabVC respondsToSelector:sel]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        bar = fn(tabVC, sel);
+    }
+    if (![bar isKindOfClass:[UIView class]] || bar.bounds.size.height < 20) bar = tabVC.view;
+    [self applyVisibilityIn:bar depth:0];
+}
+
 #pragma mark - 工具
 
 static UIView *THSXAncestorNamed(UIView *view, NSString *fragment) {
@@ -101,6 +192,7 @@ static UIViewController *THSXFindTabController(UIViewController *vc, NSInteger d
                                       (uint64_t)(0.1 * NSEC_PER_SEC));
             dispatch_source_set_event_handler(gWatchTimer, ^{
                 [self applyDefaultTabIfNeeded];
+                [self applyTabBarItemVisibility];
                 gTickCount++;
                 if (gTickCount % 2 == 0) [self cleanNow];   // 清卡片约 0.8s 一次
             });

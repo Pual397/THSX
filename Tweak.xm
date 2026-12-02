@@ -246,27 +246,33 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
-#pragma mark - 同花顺主底栏（TabBarControllerEx / AMUITabFm）
-
-%hook AMUITabFm
-
-- (NSArray *)createViewControllerForTab {
-    NSArray *vcs = %orig;
-    NSArray *filtered = THSXFilterViewControllers(vcs, @"createViewControllerForTab");
-    return filtered;
-}
-
-%end
+#pragma mark - 同花顺主底栏（TabBarControllerEx）
+// 注意：不裁剪 viewControllers（会打乱 App 内部下标，交易页曾因 objectAtIndex:3 崩溃），
+// 只隐藏底栏里不在白名单的格子视图（见 THSXHQ applyTabBarItemVisibility）。
 
 %hook TabBarControllerEx
 
-- (NSArray *)getItems {
-    NSArray *items = %orig;
-    NSArray *filtered = THSXFilterItems(items, @"getItems");
-    if (filtered.count != items.count) {
-        THSXLog(@"TAB getItems %lu -> %lu（展示层裁剪）", (unsigned long)items.count, (unsigned long)filtered.count);
+- (void)setSelectedIndex:(NSUInteger)selectedIndex {
+    NSUInteger n = self.viewControllers.count;
+    if (n == 0) {
+        %orig;
+        return;
     }
-    return filtered;
+    if (selectedIndex >= n) {
+        THSXLog(@"TAB setSelectedIndex 越界 %lu >= %lu，已忽略", (unsigned long)selectedIndex, (unsigned long)n);
+        return;
+    }
+
+    NSInteger home = [THSXHQ indexOfTabContaining:@"首页" in:self.viewControllers];
+    NSInteger pref = [THSXHQ indexOfTabContaining:@"自选" in:self.viewControllers];
+    if (home >= 0 && (NSInteger)selectedIndex == home && pref >= 0 && pref != home) {
+        THSXLog(@"TAB 首页已隐藏，改切自选（index=%ld）", (long)pref);
+        [(UITabBarController *)self setSelectedIndex:(NSUInteger)pref];
+        return;
+    }
+
+    %orig;
+    [THSXTools hide];
 }
 
 - (void)updateTabbar {
@@ -275,17 +281,6 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
             [self hx_customTabBarActive],
             (unsigned long)self.viewControllers.count,
             THSXTitlesOfViewControllers(self.viewControllers));
-}
-
-- (void)setSelectedIndex:(NSUInteger)selectedIndex {
-    NSUInteger n = self.viewControllers.count;
-    if (n > 0 && selectedIndex >= n) {
-        THSXLog(@"TAB setSelectedIndex 越界 %lu >= %lu，已忽略", (unsigned long)selectedIndex, (unsigned long)n);
-        return;
-    }
-    %orig;
-    THSXLog(@"TAB select -> %lu (vcs=%lu)", (unsigned long)selectedIndex, (unsigned long)n);
-    [THSXTools hide];
 }
 
 - (void)hx_selectTabAtIndex:(long)index {

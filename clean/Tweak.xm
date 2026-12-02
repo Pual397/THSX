@@ -12,14 +12,9 @@
 #pragma mark - App 私有类声明（只为编译期类型）
 
 @interface TabBarControllerEx : UITabBarController
-- (NSArray *)getItems;
 - (void)updateTabbar;
 - (BOOL)hx_customTabBarActive;
 - (void)hx_selectTabAtIndex:(long)index;
-@end
-
-@interface AMUITabFm : NSObject
-- (NSArray *)createViewControllerForTab;
 @end
 
 @interface HXFeedAppCloudCacheManager : NSObject
@@ -47,30 +42,31 @@
 - (BOOL)hx_isJailbroken;
 @end
 
-#pragma mark - 底栏裁剪
-
-%hook AMUITabFm
-
-- (NSArray *)createViewControllerForTab {
-    NSArray *vcs = %orig;
-    return [THSXTab filterViewControllers:vcs tag:@"createViewControllerForTab"];
-}
-
-%end
+#pragma mark - 底栏（只隐藏格子视图，VC 数组保持原样）
 
 %hook TabBarControllerEx
 
-- (NSArray *)getItems {
-    return [THSXTab filterItems:%orig tag:@"getItems"];
-}
-
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
     NSUInteger n = self.viewControllers.count;
-    if (n > 0 && selectedIndex >= n) {
+    if (n == 0) {
+        %orig;
+        return;
+    }
+    if (selectedIndex >= n) {
         THSXLog(@"TAB setSelectedIndex 越界 %lu >= %lu，已忽略",
                 (unsigned long)selectedIndex, (unsigned long)n);
         return;
     }
+
+    // 首页的格子被隐藏了，App 若还想切到首页，改切到自选
+    NSInteger home = [THSXTab indexOfTabContaining:@"首页" in:self.viewControllers];
+    NSInteger pref = [THSXTab indexOfTabContaining:@"自选" in:self.viewControllers];
+    if (home >= 0 && (NSInteger)selectedIndex == home && pref >= 0 && pref != home) {
+        THSXLog(@"TAB 首页已隐藏，改切自选（index=%ld）", (long)pref);
+        [(UITabBarController *)self setSelectedIndex:(NSUInteger)pref];
+        return;
+    }
+
     %orig;
     [THSXTools hide];
 }

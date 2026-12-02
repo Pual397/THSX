@@ -10,8 +10,11 @@
 /// 白名单：默认「行情 / 自选 / 交易」；可用 Documents/THSX/keep-tabs.txt 覆盖（每行一个标题）
 + (NSArray<NSString *> *)keepTitles;
 
-+ (NSArray *)filterViewControllers:(NSArray *)vcs tag:(NSString *)tag;
-+ (NSArray *)filterItems:(NSArray *)items tag:(NSString *)tag;
+/// 只隐藏底栏里不在白名单的「格子视图」，viewControllers 保持原样（避免下标错位）
++ (void)applyTabBarItemVisibility;
+
+/// 在 vcs 里找标题包含 text 的下标（找不到返回 -1）
++ (NSInteger)indexOfTabContaining:(NSString *)text in:(NSArray<UIViewController *> *)vcs;
 
 /// 启动后把默认页切到「自选」
 + (void)startDefaultTabWatching;
