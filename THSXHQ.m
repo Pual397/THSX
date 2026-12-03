@@ -23,6 +23,8 @@ static NSInteger gTickCount = 0;
 + (void)applyTabBarItemVisibility;
 + (void)applyTabBarAppearance;
 + (void)clearBarBackground:(UIView *)bar;
++ (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth;
++ (void)applyContentInsetFor:(UITabBarController *)tc;
 + (void)extendChildViewsIn:(UITabBarController *)tc;
 + (void)installSwipeOnBar:(UIView *)bar;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
@@ -282,7 +284,47 @@ static NSString *THSXLabelTextInHQ(UIView *view, NSInteger depth) {
             std.barTintColor = nil;
             std.opaque = NO;
         }
-        [self extendChildViewsIn:tc];
+        [self applyContentInsetFor:tc];
+    }
+}
+
+#pragma mark - 底部滚动余量（底栏透明但仍然拦触摸）
+
++ (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth {
+    if (!view || depth > 10) return;
+    if ([view isKindOfClass:[UIScrollView class]]) {
+        UIScrollView *sv = (UIScrollView *)view;
+        if (sv.bounds.size.height > 200) {
+            if (sv.contentInset.bottom < barH) {
+                UIEdgeInsets in = sv.contentInset;
+                in.bottom = barH;
+                sv.contentInset = in;
+            }
+            if (sv.scrollIndicatorInsets.bottom < barH) {
+                UIEdgeInsets in = sv.scrollIndicatorInsets;
+                in.bottom = barH;
+                sv.scrollIndicatorInsets = in;
+            }
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        [self applyBottomInsetIn:sub barHeight:barH depth:depth + 1];
+    }
+}
+
++ (void)applyContentInsetFor:(UITabBarController *)tc {
+    UIView *bar = [self tabBarViewOf:tc];
+    CGFloat barH = (bar && bar.bounds.size.height > 20) ? bar.bounds.size.height : 0;
+    if (barH <= 0) return;
+
+    NSMutableArray<UIViewController *> *targets = [NSMutableArray array];
+    if (tc.selectedViewController) [targets addObject:tc.selectedViewController];
+    for (UIViewController *child in tc.viewControllers) {
+        if (child != tc.selectedViewController) [targets addObject:child];
+    }
+    for (UIViewController *vc in targets) {
+        if (!vc.isViewLoaded) continue;
+        [self applyBottomInsetIn:vc.view barHeight:barH depth:0];
     }
 }
 

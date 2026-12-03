@@ -919,7 +919,8 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
 }
 
 + (NSString *)firstLabelTextIn:(UIView *)view depth:(NSInteger)depth {
-    if (!view || depth > 5) return nil;
+    if (!view || depth > 6) return nil;
+    if (view.hidden || view.alpha < 0.1) return nil;
     if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) return ((UILabel *)view).text;
     for (UIView *sub in view.subviews) {
         NSString *t = [self firstLabelTextIn:sub depth:depth + 1];

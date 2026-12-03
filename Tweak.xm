@@ -10,6 +10,7 @@
 #import "THSXHome.h"
 #import "THSXTools.h"
 #import "THSXHQ.h"
+#import "THSXStockBar.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
 
@@ -399,6 +400,37 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
+#pragma mark - 股票详情页底栏（隐藏社区 + 均分）
+
+@interface HSBottomMenuViewController : UIViewController
+@end
+
+@interface HXStockDetailBottomToolViewController : UIViewController
+@end
+
+%hook HXStockDetailBottomToolViewController
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [THSXStockBar applyLayout];
+}
+
+%end
+
+%hook HSBottomMenuViewController
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    [THSXStockBar applyLayout];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [THSXStockBar applyLayout];
+}
+
+%end
+
 %ctor {
     @autoreleasepool {
         NSLog(@"[THSX] v%@ loaded", THSX_VERSION);
@@ -414,6 +446,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXHQ startWatching];
+            [THSXStockBar startWatching];
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{

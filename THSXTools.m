@@ -43,6 +43,85 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     return -1;
 }
 
+#pragma mark - 主题（按页面最大不透明背景的亮度判断）
+
+static CGFloat THSXBrightnessOf(UIColor *color) {
+    if (![color isKindOfClass:[UIColor class]]) return -1;
+    CGFloat r = 0, g = 0, b = 0, a = 0, w = 0;
+    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+        if (a < 0.8) return -1;
+        return 0.299 * r + 0.587 * g + 0.114 * b;
+    }
+    if ([color getWhite:&w alpha:&a]) {
+        if (a < 0.8) return -1;
+        return w;
+    }
+    return -1;
+}
+
+static void THSXScanBackground(UIView *view, CGFloat *bestArea, CGFloat *bestBrightness, NSInteger depth) {
+    if (!view || depth > 12) return;
+    if (view.hidden || view.alpha < 0.2) return;
+    CGFloat b = THSXBrightnessOf(view.backgroundColor);
+    if (b >= 0) {
+        CGFloat area = view.bounds.size.width * view.bounds.size.height;
+        if (area > *bestArea) {
+            *bestArea = area;
+            *bestBrightness = b;
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        THSXScanBackground(sub, bestArea, bestBrightness, depth + 1);
+    }
+}
+
+static BOOL THSXSheetIsDark(void) {
+    static BOOL cached = YES;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - cachedAt < 1.0) return cached;
+
+    BOOL dark = YES;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) doc = NSTemporaryDirectory();
+    NSString *path = [[doc stringByAppendingPathComponent:@"THSX"] stringByAppendingPathComponent:@"theme.txt"];
+    NSString *mode = [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL]
+                      stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+    if ([mode isEqualToString:@"light"]) {
+        dark = NO;
+    } else if ([mode isEqualToString:@"dark"]) {
+        dark = YES;
+    } else {
+        UIWindow *win = [THSXDiag keyWindow];
+        CGFloat area = 0, brightness = -1;
+        if (win) THSXScanBackground(win.rootViewController.view, &area, &brightness, 0);
+        if (brightness >= 0) {
+            dark = (brightness < 0.5);
+            THSXLog(@"主题：最大背景亮度=%.2f -> %@", brightness, dark ? @"夜间" : @"日间");
+        }
+    }
+    cached = dark;
+    cachedAt = now;
+    return dark;
+}
+
+static UIColor *THSXSheetCardColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithRed:0.08 green:0.08 blue:0.09 alpha:0.99]
+                             : [UIColor colorWithWhite:0.97 alpha:0.99];
+}
+
+static UIColor *THSXSheetBorderColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.10] : [UIColor colorWithWhite:0 alpha:0.10];
+}
+
+static UIColor *THSXSheetHandleColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.28] : [UIColor colorWithWhite:0 alpha:0.22];
+}
+
+static UIColor *THSXSheetDimColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:0 alpha:0.42] : [UIColor colorWithWhite:0 alpha:0.26];
+}
+
 #pragma mark - 浮窗宿主
 
 @interface THSXSheetHostVC : UIViewController <UIGestureRecognizerDelegate>
@@ -62,17 +141,17 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
     self.view.backgroundColor = [UIColor clearColor];
 
     self.dimView = [[UIView alloc] initWithFrame:self.view.bounds];
-    self.dimView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.42];
+    self.dimView.backgroundColor = THSXSheetDimColor();
     self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     UITapGestureRecognizer *dimTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
     [self.dimView addGestureRecognizer:dimTap];
     [self.view addSubview:self.dimView];
 
     self.card = [[UIView alloc] initWithFrame:CGRectZero];
-    self.card.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.09 alpha:0.99];
+    self.card.backgroundColor = THSXSheetCardColor();
     self.card.layer.cornerRadius = 18;
     self.card.layer.borderWidth = 1;
-    self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
+    self.card.layer.borderColor = THSXSheetBorderColor().CGColor;
     self.card.clipsToBounds = YES;
     [self.view addSubview:self.card];
 
@@ -85,7 +164,7 @@ static NSInteger THSXItemCount(UICollectionView *grid) {
 
     // 拖拽把手
     UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 40, 4)];
-    handle.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
+    handle.backgroundColor = THSXSheetHandleColor();
     handle.layer.cornerRadius = 2;
     handle.tag = 0x7B5D0004;
     [self.card addSubview:handle];
