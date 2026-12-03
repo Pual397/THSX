@@ -20,6 +20,7 @@ static NSTimeInterval gStartTime = 0;
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
 + (UIView *)tabBarViewOf:(UIViewController *)tabVC;
 + (void)clearBarBackground:(UIView *)bar;
++ (void)fitChildViewsIn:(UITabBarController *)tc;
 + (void)installSwipeOnBar:(UIView *)bar;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
 @end
@@ -208,6 +209,25 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     }
 }
 
++ (void)fitChildViewsIn:(UITabBarController *)tc {
+    UIView *bar = [self tabBarViewOf:tc];
+    CGFloat barH = (bar && bar.bounds.size.height > 20) ? bar.bounds.size.height : 0;
+    if (barH <= 0) return;
+
+    CGRect bounds = tc.view.bounds;
+    if (bounds.size.height < 100) return;
+    CGRect want = CGRectMake(0, 0, bounds.size.width, bounds.size.height - barH);
+
+    for (UIViewController *child in tc.viewControllers) {
+        if (!child.isViewLoaded) continue;
+        UIView *v = child.view;
+        if (CGRectEqualToRect(v.frame, want)) continue;
+        v.frame = want;
+        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        THSXLog(@"TAB 页面高度收到底栏上沿 %.0f（%@）", want.size.height, THSXNameOf(child));
+    }
+}
+
 + (void)applyTabBarAppearance {
     NSString *mode = [self tabBarMode];
     if ([mode isEqualToString:@"normal"]) return;
@@ -252,6 +272,9 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
             std.barTintColor = nil;
             std.opaque = NO;
         }
+
+        // 页面高度收到底栏上沿（底栏虽然透明，但这一条 83pt 依然拦触摸）
+        [self fitChildViewsIn:tc];
     }
 }
 

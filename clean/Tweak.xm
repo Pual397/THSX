@@ -15,6 +15,12 @@
 @interface HXStockDetailBottomMenuViewController : UIViewController
 @end
 
+@interface HSBottomMenuViewController : UIViewController
+@end
+
+@interface HXStockDetailBottomToolViewController : UIViewController
+@end
+
 @interface HXTimeSharingBottomMenuBaseViewController : UIViewController
 @end
 
@@ -148,7 +154,7 @@
 #pragma mark - 股票详情页底栏（隐藏社区 + 均分）
 
 // App 每次布局都会重排底栏格子，所以在它的布局方法之后再写一次
-%hook HXStockDetailBottomMenuViewController
+%hook HXStockDetailBottomToolViewController
 
 - (void)viewDidLayoutSubviews {
     %orig;
@@ -157,9 +163,14 @@
 
 %end
 
-%hook HXTimeSharingBottomMenuBaseViewController
+%hook HSBottomMenuViewController
 
-- (void)viewWillLayoutSubviews {
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    [THSXStockBar applyLayout];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
     %orig;
     [THSXStockBar applyLayout];
 }
@@ -170,7 +181,7 @@
 
 %ctor {
     @autoreleasepool {
-        NSLog(@"[THSX] clean 1.4.2 loaded");
+        NSLog(@"[THSX] clean 1.4.3 loaded");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXTab startDefaultTabWatching];

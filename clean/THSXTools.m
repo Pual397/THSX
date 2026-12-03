@@ -119,6 +119,34 @@ static void THSXWarmUpHomeData(void) {
 
 #pragma mark - 主题（日间 / 夜间）
 
+// 同花顺的日/夜是它自己的主题，不走 UIKit 的 userInterfaceStyle，
+// 所以这里直接采样“当前页面背景色”的亮度来判断。
+static CGFloat THSXColorBrightness(UIColor *color) {
+    if (![color isKindOfClass:[UIColor class]]) return -1;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat w = 0;
+        if ([color getWhite:&w alpha:&a]) return w;
+        return -1;
+    }
+    if (a < 0.2) return -1;
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+}
+
+static UIViewController *THSXTopVisibleVC(UIViewController *vc, NSInteger depth) {
+    if (!vc || depth > 8) return vc;
+    if (vc.presentedViewController) return THSXTopVisibleVC(vc.presentedViewController, depth + 1);
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        UIViewController *top = ((UINavigationController *)vc).topViewController;
+        if (top) return THSXTopVisibleVC(top, depth + 1);
+    }
+    if ([vc isKindOfClass:[UITabBarController class]]) {
+        UIViewController *sel = ((UITabBarController *)vc).selectedViewController;
+        if (sel) return THSXTopVisibleVC(sel, depth + 1);
+    }
+    return vc;
+}
+
 static BOOL THSXSheetIsDark(void) {
     static BOOL cached = YES;
     static NSTimeInterval cachedAt = 0;
@@ -137,8 +165,22 @@ static BOOL THSXSheetIsDark(void) {
     } else if ([mode isEqualToString:@"dark"]) {
         dark = YES;
     } else {
+        // 采样：当前页面根视图 > tab 选中页 > 窗口背景
+        CGFloat brightness = -1;
         UIWindow *win = THSXKeyWindow();
-        if (win && win.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight) dark = NO;
+        if (win) {
+            UIViewController *top = THSXTopVisibleVC(win.rootViewController, 0);
+            if (top.isViewLoaded) brightness = THSXColorBrightness(top.view.backgroundColor);
+            if (brightness < 0) {
+                UIViewController *tabVC = THSXFindTabController(win.rootViewController, 0);
+                if ([tabVC isKindOfClass:[UITabBarController class]]) {
+                    UIViewController *sel = ((UITabBarController *)tabVC).selectedViewController;
+                    if (sel.isViewLoaded) brightness = THSXColorBrightness(sel.view.backgroundColor);
+                }
+            }
+            if (brightness < 0) brightness = THSXColorBrightness(win.backgroundColor);
+        }
+        if (brightness >= 0) dark = (brightness < 0.5);
     }
     cached = dark;
     cachedAt = now;

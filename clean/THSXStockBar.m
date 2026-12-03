@@ -104,6 +104,8 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
             if (gBarTimer) return;
+
+            // 慢速：负责找到底栏
             gBarTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
             dispatch_source_set_timer(gBarTimer,
                                       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
@@ -113,6 +115,22 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
                 [self ensureBar];
             });
             dispatch_resume(gBarTimer);
+
+            // 快速：底栏出现后高频纠正（App 一重排就抢回来）
+            dispatch_source_t fast = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            dispatch_source_set_timer(fast,
+                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
+                                      (uint64_t)(0.12 * NSEC_PER_SEC),
+                                      (uint64_t)(0.02 * NSEC_PER_SEC));
+            dispatch_source_set_event_handler(fast, ^{
+                UIView *row = gRow;
+                UIView *cell = gCommunityCell;
+                if (row && cell && row.window) {
+                    [self relayoutRow:row communityCell:cell];
+                }
+            });
+            dispatch_resume(fast);
+
             [self ensureBar];
         });
     });
