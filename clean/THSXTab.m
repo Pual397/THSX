@@ -20,7 +20,8 @@ static NSTimeInterval gStartTime = 0;
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
 + (UIView *)tabBarViewOf:(UIViewController *)tabVC;
 + (void)clearBarBackground:(UIView *)bar;
-+ (void)fitChildViewsIn:(UITabBarController *)tc;
++ (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth;
++ (void)applyContentInsetFor:(UITabBarController *)tc;
 + (void)installSwipeOnBar:(UIView *)bar;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
 @end
@@ -209,22 +210,43 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     }
 }
 
-+ (void)fitChildViewsIn:(UITabBarController *)tc {
++ (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth {
+    if (!view || depth > 6) return;
+    if ([view isKindOfClass:[UIScrollView class]]) {
+        UIScrollView *sv = (UIScrollView *)view;
+        // 只处理页面主滚动视图，跳过横向小轮播
+        if (sv.bounds.size.height > 260) {
+            if (sv.contentInset.bottom < barH) {
+                UIEdgeInsets in = sv.contentInset;
+                in.bottom = barH;
+                sv.contentInset = in;
+            }
+            if (sv.scrollIndicatorInsets.bottom < barH) {
+                UIEdgeInsets in = sv.scrollIndicatorInsets;
+                in.bottom = barH;
+                sv.scrollIndicatorInsets = in;
+            }
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        [self applyBottomInsetIn:sub barHeight:barH depth:depth + 1];
+    }
+}
+
++ (void)applyContentInsetFor:(UITabBarController *)tc {
     UIView *bar = [self tabBarViewOf:tc];
     CGFloat barH = (bar && bar.bounds.size.height > 20) ? bar.bounds.size.height : 0;
     if (barH <= 0) return;
 
-    CGRect bounds = tc.view.bounds;
-    if (bounds.size.height < 100) return;
-    CGRect want = CGRectMake(0, 0, bounds.size.width, bounds.size.height - barH);
-
+    NSMutableArray<UIViewController *> *targets = [NSMutableArray array];
+    if (tc.selectedViewController) [targets addObject:tc.selectedViewController];
     for (UIViewController *child in tc.viewControllers) {
-        if (!child.isViewLoaded) continue;
-        UIView *v = child.view;
-        if (CGRectEqualToRect(v.frame, want)) continue;
-        v.frame = want;
-        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        THSXLog(@"TAB 页面高度收到底栏上沿 %.0f（%@）", want.size.height, THSXNameOf(child));
+        if (child == tc.selectedViewController) continue;
+        [targets addObject:child];
+    }
+    for (UIViewController *vc in targets) {
+        if (!vc.isViewLoaded) continue;
+        [self applyBottomInsetIn:vc.view barHeight:barH depth:0];
     }
 }
 
@@ -273,8 +295,8 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
             std.opaque = NO;
         }
 
-        // 页面高度收到底栏上沿（底栏虽然透明，但这一条 83pt 依然拦触摸）
-        [self fitChildViewsIn:tc];
+        // 给页面主滚动视图补底部余量：底栏虽然透明，但那一 83pt 依然拦触摸
+        [self applyContentInsetFor:tc];
     }
 }
 
