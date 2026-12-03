@@ -6,7 +6,7 @@
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
 
-#define THSX_VERSION @"1.3.3"
+#define THSX_VERSION @"1.4.4"
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级
@@ -35,6 +35,9 @@ typedef NS_ENUM(NSInteger, THSXScope) {
 
 /// 行情/DSL 页面卡片清单（每个 CardContainer 的位置、高度、文本）
 + (NSString *)dslCardsText;
+
+/// 布局/主题专项：页面高度、滚动视图 inset、底栏视图与格子 frame、主题亮度
++ (NSString *)layoutReport;
 
 /// 写 Documents/THSX/<name>-<时间戳>.txt，并复制到剪贴板；返回文件路径
 + (NSString *)saveAndCopy:(NSString *)text name:(NSString *)name;

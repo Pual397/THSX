@@ -252,7 +252,14 @@ static NSString *THSXDumpIvars(id obj, NSInteger maxItems) {
 }
 
 
+
 #pragma mark - THSXDiag
+
+@interface THSXDiag ()
++ (void)dumpScrollViews:(UIView *)view depth:(NSInteger)depth into:(NSMutableString *)sb;
++ (UIButton *)findButtonTitle:(NSString *)title in:(UIView *)root depth:(NSInteger)depth;
++ (NSString *)firstLabelTextIn:(UIView *)view depth:(NSInteger)depth;
+@end
 
 @implementation THSXDiag
 
@@ -627,6 +634,10 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
     [sb appendString:[self dslCardsText]];
     [sb appendString:@"\n"];
 
+    // 布局/主题专项（页面高度、滚动 inset、底栏格子）
+    [sb appendString:[self layoutReport]];
+    [sb appendString:@"\n"];
+
     // 全量视图层级
     [sb appendString:@"--- 视图层级（每层最多 60 个子视图，最多 1800 行）---\n"];
     NSInteger budget = 1800;
@@ -778,6 +789,143 @@ static void THSXFindTabLikeViews(UIView *v, NSMutableArray<UIView *> *out, NSInt
         break;
     }
     return sb;
+}
+
++ (NSString *)layoutReport {
+    NSMutableString *sb = [NSMutableString string];
+    UIWindow *key = [self keyWindow];
+    if (!key) return @"（没有 keyWindow）\n";
+
+    // 找 tab 控制器
+    UIViewController *tabVC = nil;
+    NSMutableArray<UIViewController *> *stack = [NSMutableArray arrayWithObject:key.rootViewController];
+    NSInteger guard = 0;
+    while (stack.count && guard++ < 200) {
+        UIViewController *vc = stack.lastObject;
+        [stack removeLastObject];
+        if (!vc) continue;
+        if ([vc isKindOfClass:[UITabBarController class]]) { tabVC = vc; break; }
+        if (vc.presentedViewController) [stack addObject:vc.presentedViewController];
+        if ([vc isKindOfClass:[UINavigationController class]]) {
+            UIViewController *t = ((UINavigationController *)vc).topViewController;
+            if (t) [stack addObject:t];
+        }
+        for (UIViewController *c in vc.childViewControllers) [stack addObject:c];
+    }
+
+    // 主题探针
+    [sb appendString:@"\n=== 布局/主题专项 ===\n"];
+    UIViewController *selected = nil;
+    if ([tabVC isKindOfClass:[UITabBarController class]]) {
+        selected = ((UITabBarController *)tabVC).selectedViewController;
+    }
+    CGFloat brightness = -1;
+    UIColor *probe = nil;
+    if (selected.isViewLoaded && selected.view.backgroundColor) {
+        probe = selected.view.backgroundColor;
+    } else if (key.backgroundColor) {
+        probe = key.backgroundColor;
+    }
+    if (probe) {
+        CGFloat r = 0, g = 0, b = 0, a = 0, w = 0;
+        if ([probe getRed:&r green:&g blue:&b alpha:&a]) {
+            brightness = 0.299 * r + 0.587 * g + 0.114 * b;
+            [sb appendFormat:@"主题探针: 颜色 rgba(%.2f,%.2f,%.2f,%.2f) 亮度=%.2f -> 判定=%@\n",
+             r, g, b, a, brightness, brightness < 0.5 ? @"夜间" : @"日间"];
+        } else if ([probe getWhite:&w alpha:&a]) {
+            brightness = w;
+            [sb appendFormat:@"主题探针: 白灰 %.2f 亮度=%.2f -> 判定=%@\n",
+             w, brightness, brightness < 0.5 ? @"夜间" : @"日间"];
+        }
+    }
+    if (brightness < 0) [sb appendString:@"主题探针: 取不到颜色（会默认夜间）\n"];
+
+    // 底栏视图
+    UIView *bar = nil;
+    if (tabVC && [tabVC respondsToSelector:NSSelectorFromString(@"tabView")]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        bar = fn(tabVC, NSSelectorFromString(@"tabView"));
+    }
+    if (![bar isKindOfClass:[UIView class]]) bar = nil;
+    [sb appendFormat:@"底栏视图: %@ frame=[%.0f,%.0f %.0fx%.0f] hidden=%d alpha=%.2f bg=%@\n",
+     THSXNameOf(bar), bar.frame.origin.x, bar.frame.origin.y, bar.frame.size.width, bar.frame.size.height,
+     (int)bar.hidden, bar.alpha, bar.backgroundColor];
+    NSInteger bi = 0;
+    for (UIView *sub in bar.subviews) {
+        [sb appendFormat:@"  底栏子视图[%ld] %@ [%.0f,%.0f %.0fx%.0f] hidden=%d bg=%@\n",
+         (long)bi++, THSXNameOf(sub), sub.frame.origin.x, sub.frame.origin.y,
+         sub.frame.size.width, sub.frame.size.height, (int)sub.hidden, sub.backgroundColor];
+        NSInteger ci = 0;
+        for (UIView *c in sub.subviews) {
+            if (ci++ > 6) break;
+            [sb appendFormat:@"      格子[%ld] %@ [%.0f,%.0f %.0fx%.0f] hidden=%d\n",
+             (long)ci, THSXNameOf(c), c.frame.origin.x, c.frame.origin.y,
+             c.frame.size.width, c.frame.size.height, (int)c.hidden];
+        }
+    }
+
+    // 选中页高度 + 滚动视图 inset
+    if (selected) {
+        [sb appendFormat:@"选中页: %@ view=[%.0f,%.0f %.0fx%.0f] safeArea=%.0f/%.0f\n",
+         THSXNameOf(selected), selected.view.frame.origin.x, selected.view.frame.origin.y,
+         selected.view.frame.size.width, selected.view.frame.size.height,
+         selected.view.safeAreaInsets.top, selected.view.safeAreaInsets.bottom];
+        [self dumpScrollViews:selected.view depth:0 into:sb];
+    }
+
+    // 股票详情页底栏
+    UIButton *order = [self findButtonTitle:@"下单" in:key depth:0];
+    if (order) {
+        UIView *cell = order.superview;
+        UIView *row = cell.superview;
+        [sb appendFormat:@"详情页底栏行: %@ [%.0f,%.0f %.0fx%.0f] 子视图=%lu\n",
+         THSXNameOf(row), row.frame.origin.x, row.frame.origin.y,
+         row.frame.size.width, row.frame.size.height, (unsigned long)row.subviews.count];
+        NSInteger i = 0;
+        for (UIView *c in row.subviews) {
+            NSString *title = [self firstLabelTextIn:c depth:0];
+            [sb appendFormat:@"  格子[%ld] %@ [%.0f,%.0f %.0fx%.0f] hidden=%d 标题=%@\n",
+             (long)i++, THSXNameOf(c), c.frame.origin.x, c.frame.origin.y,
+             c.frame.size.width, c.frame.size.height, (int)c.hidden, title ?: @"-"];
+        }
+    }
+
+    return sb;
+}
+
++ (void)dumpScrollViews:(UIView *)view depth:(NSInteger)depth into:(NSMutableString *)sb {
+    if (!view || depth > 6) return;
+    if ([view isKindOfClass:[UIScrollView class]]) {
+        UIScrollView *sv = (UIScrollView *)view;
+        [sb appendFormat:@"  滚动视图 %@ [%.0f,%.0f %.0fx%.0f] contentSize=%.0fx%.0f inset(t%.0f b%.0f) adjusted(b%.0f)\n",
+         THSXNameOf(sv), sv.frame.origin.x, sv.frame.origin.y, sv.frame.size.width, sv.frame.size.height,
+         sv.contentSize.width, sv.contentSize.height,
+         sv.contentInset.top, sv.contentInset.bottom, sv.adjustedContentInset.bottom];
+    }
+    for (UIView *sub in view.subviews) [self dumpScrollViews:sub depth:depth + 1 into:sb];
+}
+
++ (UIButton *)findButtonTitle:(NSString *)title in:(UIView *)root depth:(NSInteger)depth {
+    if (!root || depth > 26) return nil;
+    if ([root isKindOfClass:[UIButton class]]) {
+        NSString *t = ((UIButton *)root).titleLabel.text;
+        if ([t isEqualToString:title]) return (UIButton *)root;
+    }
+    for (UIView *sub in root.subviews) {
+        UIButton *r = [self findButtonTitle:title in:sub depth:depth + 1];
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (NSString *)firstLabelTextIn:(UIView *)view depth:(NSInteger)depth {
+    if (!view || depth > 5) return nil;
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) return ((UILabel *)view).text;
+    for (UIView *sub in view.subviews) {
+        NSString *t = [self firstLabelTextIn:sub depth:depth + 1];
+        if (t.length) return t;
+    }
+    return nil;
 }
 
 #pragma mark 底栏专项
