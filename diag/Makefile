@@ -8,7 +8,6 @@ else ifeq ($(SCHEME),rootless)
     export THEOS_PACKAGE_SCHEME = rootless
 endif
 
-# CI 里不需要交互，直接出正式包
 ifeq ($(GITHUB_ACTIONS),true)
     export FINALPACKAGE = 1
     export DEBUG = 0
@@ -18,15 +17,16 @@ export THEOS_STRICT_LOGOS = 0
 export ERROR_ON_WARNINGS = 0
 export LOGOS_DEFAULT_GENERATOR = internal
 
-# 装完自动重启的目标进程名
 INSTALL_TARGET_PROCESSES = EQHexinFee
 
 include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = THSX
 
-THSX_FILES = Tweak.xm THSXDiag.m THSXPanel.m THSXHome.m THSXTools.m THSXHQ.m THSXStockBar.m
-THSX_CFLAGS = -fobjc-arc -w
+# shared/ 由 tools/sync 复制到本目录的 Shared/，功能代码只有一份
+THSX_FILES = Tweak.xm THSXDiag.m THSXPanel.m THSXHome.m \
+             Shared/THSXCore.m Shared/THSXTab.m Shared/THSXTools.m Shared/THSXStockBar.m
+THSX_CFLAGS = -fobjc-arc -w -DTHSX_DIAG=1 -IShared
 THSX_FRAMEWORKS = UIKit Foundation QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk

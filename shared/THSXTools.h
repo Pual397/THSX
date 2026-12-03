@@ -15,4 +15,9 @@
 + (void)jumpToHoldings;
 + (CGFloat)tabBarHeight;
 
+#if THSX_DIAG
+/// 诊断包专用：工具浮窗 / 宫格的数据链 dump
++ (NSString *)diagnoseText;
+#endif
+
 @end

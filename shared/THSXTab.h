@@ -22,4 +22,7 @@
 /// 启动后把默认页切到「自选」
 + (void)startDefaultTabWatching;
 
+/// 诊断包/功能包统一入口（等价于 startDefaultTabWatching）
++ (void)startWatching;
+
 @end

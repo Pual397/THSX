@@ -1,6 +1,6 @@
 Package: com.ds.thsx
 Name: THSX
-Version: 1.5.3-clean
+Version: 1.6.0-clean
 Description: 同花顺至尊版 精简版：底栏只留行情/自选/交易、默认自选页、长按行情呼出工具宫格、长按自选进持仓股
 Section: Tweaks
 Depends: firmware (>= 14.0), mobilesubstrate

@@ -1,6 +1,6 @@
 Package: com.ds.thsx
 Name: THSX
-Version: 1.5.2
+Version: 1.6.0
 Description: 同花顺至尊版 界面裁剪（底栏只留行情/自选/交易 + 长按底栏呼出工具宫格浮窗 + 诊断/分享）
 Section: Tweaks
 Depends: firmware (>= 14.0), mobilesubstrate

@@ -419,6 +419,10 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     THSXLog(@"TAB 默认切到自选页（index=%ld）", (long)idx);
 }
 
++ (void)startWatching {
+    [self startDefaultTabWatching];
+}
+
 + (void)startDefaultTabWatching {
     static dispatch_once_t once;
     dispatch_once(&once, ^{

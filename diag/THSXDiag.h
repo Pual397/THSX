@@ -5,8 +5,9 @@
 
 #import <UIKit/UIKit.h>
 #import <Foundation/Foundation.h>
+#import "THSXCore.h"
 
-#define THSX_VERSION @"1.5.2"
+#define THSX_VERSION @"1.6.0"
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级
@@ -46,11 +47,8 @@ typedef NS_ENUM(NSInteger, THSXScope) {
 
 @end
 
-/// 显示用类名：Swift 类名 _TtC8HXTabBar8HXTabBar -> HXTabBar.HXTabBar
-FOUNDATION_EXPORT NSString *THSXDisplayName(NSString *rawClass);
-FOUNDATION_EXPORT NSString *THSXNameOf(id obj);
-
 /// 把 ObjC type encoding 解成人能读的签名
 FOUNDATION_EXPORT NSString *THSXMethodSignature(BOOL isClassMethod, const char *selName, const char *types);
 
+#undef THSXLog
 #define THSXLog(fmt, ...) do { [THSXDiag event:(fmt), ##__VA_ARGS__]; } while (0)

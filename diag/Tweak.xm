@@ -9,7 +9,7 @@
 #import "THSXPanel.h"
 #import "THSXHome.h"
 #import "THSXTools.h"
-#import "THSXHQ.h"
+#import "THSXTab.h"
 #import "THSXStockBar.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
@@ -264,8 +264,8 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         return;
     }
 
-    NSInteger home = [THSXHQ indexOfTabContaining:@"首页" in:self.viewControllers];
-    NSInteger pref = [THSXHQ indexOfTabContaining:@"自选" in:self.viewControllers];
+    NSInteger home =  [THSXTab indexOfTabContaining:@"首页" in:self.viewControllers];
+    NSInteger pref =  [THSXTab indexOfTabContaining:@"自选" in:self.viewControllers];
     if (home >= 0 && (NSInteger)selectedIndex == home && pref >= 0 && pref != home) {
         THSXLog(@"TAB 首页已隐藏，改切自选（index=%ld）", (long)pref);
         [(UITabBarController *)self setSelectedIndex:(NSUInteger)pref];
@@ -445,14 +445,13 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            [THSXHQ startWatching];
+            [THSXTab startWatching];
             [THSXStockBar startWatching];
         });
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXHome startWatching];
             [THSXTools startWatching];
-            [THSXTools warmUpHomeData];
         });
     }
 }

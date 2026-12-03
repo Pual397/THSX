@@ -1,6 +1,10 @@
+# 构建产物 / 同步副本
+*/Shared/
+diag/packages/
+clean/packages/
+diag/.theos/
+clean/.theos/
 packages/
 .theos/
-*.deb
-build.log
-_ci/
 _ci*/
+*.deb

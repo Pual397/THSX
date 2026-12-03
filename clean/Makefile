@@ -23,8 +23,9 @@ include $(THEOS)/makefiles/common.mk
 
 TWEAK_NAME = THSX
 
-THSX_FILES = Tweak.xm THSXCore.m THSXTab.m THSXTools.m THSXStockBar.m
-THSX_CFLAGS = -fobjc-arc -w
+# shared/ 由 tools/sync 复制到本目录的 Shared/，功能代码只有一份
+THSX_FILES = Tweak.xm Shared/THSXCore.m Shared/THSXTab.m Shared/THSXTools.m Shared/THSXStockBar.m
+THSX_CFLAGS = -fobjc-arc -w -IShared
 THSX_FRAMEWORKS = UIKit Foundation QuartzCore
 
 include $(THEOS_MAKE_PATH)/tweak.mk

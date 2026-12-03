@@ -40,38 +40,7 @@ static NSString *THSTruncate(NSString *s, NSUInteger max) {
     return [[one substringToIndex:max] stringByAppendingString:@"…"];
 }
 
-NSString *THSXDisplayName(NSString *rawClass) {
-    if (![rawClass isKindOfClass:[NSString class]] || rawClass.length == 0) return @"?";
-    if (![rawClass hasPrefix:@"_Tt"]) return rawClass;
 
-    NSMutableString *out = [NSMutableString string];
-    NSUInteger i = 3;  // 跳过 "_Tt"，后面是 C/U/V/P 之类的种类字母
-    while (i < rawClass.length &&
-           ![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:[rawClass characterAtIndex:i]]) {
-        i++;
-    }
-    while (i < rawClass.length) {
-        unichar c = [rawClass characterAtIndex:i];
-        if (![[NSCharacterSet decimalDigitCharacterSet] characterIsMember:c]) break;
-        NSUInteger j = i;
-        while (j < rawClass.length &&
-               [[NSCharacterSet decimalDigitCharacterSet] characterIsMember:[rawClass characterAtIndex:j]]) {
-            j++;
-        }
-        NSInteger len = [[rawClass substringWithRange:NSMakeRange(i, j - i)] integerValue];
-        if (len <= 0 || j + (NSUInteger)len > rawClass.length) break;
-        NSString *part = [rawClass substringWithRange:NSMakeRange(j, (NSUInteger)len)];
-        if (out.length) [out appendString:@"."];
-        [out appendString:part];
-        i = j + (NSUInteger)len;
-    }
-    return out.length ? out : rawClass;
-}
-
-NSString *THSXNameOf(id obj) {
-    if (!obj) return @"nil";
-    return THSXDisplayName(NSStringFromClass([obj class]));
-}
 
 #pragma mark - 类型编码解码
 
@@ -335,36 +304,7 @@ static NSString *THSXDumpIvars(id obj, NSInteger maxItems) {
 }
 
 + (UIWindow *)keyWindow {
-    UIApplication *app = [UIApplication sharedApplication];
-    NSMutableArray<UIWindow *> *candidates = [NSMutableArray array];
-    if (@available(iOS 13.0, *)) {
-        for (UIScene *scene in app.connectedScenes) {
-            if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-            [candidates addObjectsFromArray:((UIWindowScene *)scene).windows];
-        }
-    }
-    if (candidates.count == 0) [candidates addObjectsFromArray:app.windows];
-
-    UIWindow *fallback = nil;
-    for (UIWindow *w in candidates) {
-        if ([self isOwnWindow:w] || w.hidden) continue;
-        NSString *rootName = THSXNameOf(w.rootViewController).lowercaseString;
-        // 键盘窗口 / 推送窗口 / 编辑浮层会抢走 isKeyWindow，跳过
-        if ([rootName containsString:@"inputwindow"] ||
-            [rootName containsString:@"texteffects"] ||
-            [rootName containsString:@"editingoverlay"] ||
-            [rootName containsString:@"pushwindow"]) continue;
-        if (w.windowLevel == UIWindowLevelNormal) {
-            if (w.isKeyWindow) return w;
-            if (!fallback) fallback = w;
-        }
-    }
-    if (fallback) return fallback;
-    for (UIWindow *w in candidates) {
-        if ([self isOwnWindow:w] || w.hidden) continue;
-        return w;
-    }
-    return nil;
+    return THSXKeyWindow();
 }
 
 #pragma mark VC 收集
