@@ -14,4 +14,6 @@ FOUNDATION_EXPORT NSArray<UIWindow *> *THSXAppWindows(void);
 
 FOUNDATION_EXPORT UIViewController *THSXFindTabController(UIViewController *vc, NSInteger depth);
 
+#ifndef THSXLog
 #define THSXLog(fmt, ...) NSLog(@"[THSX] " fmt, ##__VA_ARGS__)
+#endif

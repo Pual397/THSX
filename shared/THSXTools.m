@@ -702,20 +702,32 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
     }
 }
 
-@end
-
-#pragma mark - 诊断（仅诊断包编译）
-
 #if THSX_DIAG
+static NSString *THSXDescribeValueDiag(id value) {
+    if (!value) return @"nil";
+    if ([value isKindOfClass:[NSString class]]) return (NSString *)value;
+    if ([value isKindOfClass:[NSArray class]]) return [NSString stringWithFormat:@"NSArray(%lu)", (unsigned long)[(NSArray *)value count]];
+    if ([value isKindOfClass:[NSDictionary class]]) return [NSString stringWithFormat:@"NSDictionary(%lu)", (unsigned long)[(NSDictionary *)value count]];
+    return [NSString stringWithFormat:@"%@ %@", NSStringFromClass([value class]), value];
+}
+
+static long THSXAppInfoDicCountDiag(void) {
+    id mgr = THSXCacheManager();
+    id dic = nil;
+    @try { dic = [mgr valueForKey:@"appIdInfoDic"]; } @catch (NSException *e) {}
+    return [dic isKindOfClass:[NSDictionary class]] ? (long)[(NSDictionary *)dic count] : -1;
+}
+
 + (NSString *)diagnoseText {
     NSMutableString *sb = [NSMutableString string];
 
     [sb appendString:@"=== 工具浮窗/宫格 数据链诊断 ===\n"];
 
     // 先尝试让 App 自己的配置加载器读一次本地缓存，并把前后变化记进来
-    long dicBefore = THSXAppInfoDicCount();
-    BOOL loaded = [self loadLocalProfile];
-    long dicAfter = THSXAppInfoDicCount();
+    long dicBefore = THSXAppInfoDicCountDiag();
+    THSXLoadLocalProfile();
+    BOOL loaded = YES;
+    long dicAfter = THSXAppInfoDicCountDiag();
     [sb appendFormat:@"loadProfile: 调用=%d  appIdInfoDic %ld -> %ld\n", loaded, dicBefore, dicAfter];
 
     Class cls = NSClassFromString(@"HXFeedAppCloudCacheManager");
@@ -742,7 +754,7 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
         for (NSString *k in keys) {
             id v = nil;
             @try { v = [mgr valueForKey:k]; } @catch (NSException *e) { v = nil; }
-            [sb appendFormat:@"  %@ = %@\n", k, THSXDescribeValue(v)];
+            [sb appendFormat:@"  %@ = %@\n", k, THSXDescribeValueDiag(v)];
         }
     }
 
@@ -752,7 +764,7 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
             id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
             @try {
                 id arr = fn(mgr, sel1);
-                [sb appendFormat:@"getMyShowAppArr() = %@\n", THSXDescribeValue(arr)];
+                [sb appendFormat:@"getMyShowAppArr() = %@\n", THSXDescribeValueDiag(arr)];
             } @catch (NSException *e) {
                 [sb appendFormat:@"getMyShowAppArr() 抛异常: %@\n", e.reason];
             }
@@ -765,7 +777,7 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
             id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
             @try {
                 id arr = fn(mgr, sel2);
-                [sb appendFormat:@"getInfosWithSurveyVersionCheck() = %@\n", THSXDescribeValue(arr)];
+                [sb appendFormat:@"getInfosWithSurveyVersionCheck() = %@\n", THSXDescribeValueDiag(arr)];
                 if ([arr isKindOfClass:[NSArray class]]) {
                     NSUInteger n = [(NSArray *)arr count];
                     for (NSUInteger i = 0; i < n && i < 30; i++) {
@@ -789,7 +801,7 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
             id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
             @try {
                 id arr = fn(mgr, sel3);
-                [sb appendFormat:@"getAllConfigAppListArray() = %@\n", THSXDescribeValue(arr)];
+                [sb appendFormat:@"getAllConfigAppListArray() = %@\n", THSXDescribeValueDiag(arr)];
             } @catch (NSException *e) {
                 [sb appendFormat:@"getAllConfigAppListArray() 抛异常: %@\n", e.reason];
             }
@@ -808,7 +820,7 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
         if (vm) {
             id models = nil;
             @try { models = [vm valueForKey:@"models"]; } @catch (NSException *e) {}
-            [sb appendFormat:@"   viewModel=%@ models=%@\n", THSXNameOf(vm), THSXDescribeValue(models)];
+            [sb appendFormat:@"   viewModel=%@ models=%@\n", THSXNameOf(vm), THSXDescribeValueDiag(models)];
         }
     } else {
         [sb appendString:@"探针宫格: 创建失败\n"];
@@ -818,3 +830,8 @@ static void THSXGridLayoutHook(id self, SEL _cmd) {
     return sb;
 }
 #endif
+
+@end
+
+#pragma mark - 诊断（仅诊断包编译）
+
