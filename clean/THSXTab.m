@@ -211,11 +211,11 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 }
 
 + (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth {
-    if (!view || depth > 6) return;
+    if (!view || depth > 10) return;
     if ([view isKindOfClass:[UIScrollView class]]) {
         UIScrollView *sv = (UIScrollView *)view;
         // 只处理页面主滚动视图，跳过横向小轮播
-        if (sv.bounds.size.height > 260) {
+        if (sv.bounds.size.height > 200) {
             if (sv.contentInset.bottom < barH) {
                 UIEdgeInsets in = sv.contentInset;
                 in.bottom = barH;

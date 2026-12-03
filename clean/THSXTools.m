@@ -117,34 +117,36 @@ static void THSXWarmUpHomeData(void) {
     THSXLog(@"首页已预热，我的应用=%ld", (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1));
 }
 
-#pragma mark - 主题（日间 / 夜间）
+#pragma mark - 主题（按页面最大不透明背景的亮度判断）
 
-// 同花顺的日/夜是它自己的主题，不走 UIKit 的 userInterfaceStyle，
-// 所以这里直接采样“当前页面背景色”的亮度来判断。
-static CGFloat THSXColorBrightness(UIColor *color) {
+static CGFloat THSXBrightnessOf(UIColor *color) {
     if (![color isKindOfClass:[UIColor class]]) return -1;
-    CGFloat r = 0, g = 0, b = 0, a = 0;
-    if (![color getRed:&r green:&g blue:&b alpha:&a]) {
-        CGFloat w = 0;
-        if ([color getWhite:&w alpha:&a]) return w;
-        return -1;
+    CGFloat r = 0, g = 0, b = 0, a = 0, w = 0;
+    if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+        if (a < 0.8) return -1;
+        return 0.299 * r + 0.587 * g + 0.114 * b;
     }
-    if (a < 0.2) return -1;
-    return 0.299 * r + 0.587 * g + 0.114 * b;
+    if ([color getWhite:&w alpha:&a]) {
+        if (a < 0.8) return -1;
+        return w;
+    }
+    return -1;
 }
 
-static UIViewController *THSXTopVisibleVC(UIViewController *vc, NSInteger depth) {
-    if (!vc || depth > 8) return vc;
-    if (vc.presentedViewController) return THSXTopVisibleVC(vc.presentedViewController, depth + 1);
-    if ([vc isKindOfClass:[UINavigationController class]]) {
-        UIViewController *top = ((UINavigationController *)vc).topViewController;
-        if (top) return THSXTopVisibleVC(top, depth + 1);
+static void THSXScanBackground(UIView *view, CGFloat *bestArea, CGFloat *bestBrightness, NSInteger depth) {
+    if (!view || depth > 12) return;
+    if (view.hidden || view.alpha < 0.2) return;
+    CGFloat b = THSXBrightnessOf(view.backgroundColor);
+    if (b >= 0) {
+        CGFloat area = view.bounds.size.width * view.bounds.size.height;
+        if (area > *bestArea) {
+            *bestArea = area;
+            *bestBrightness = b;
+        }
     }
-    if ([vc isKindOfClass:[UITabBarController class]]) {
-        UIViewController *sel = ((UITabBarController *)vc).selectedViewController;
-        if (sel) return THSXTopVisibleVC(sel, depth + 1);
+    for (UIView *sub in view.subviews) {
+        THSXScanBackground(sub, bestArea, bestBrightness, depth + 1);
     }
-    return vc;
 }
 
 static BOOL THSXSheetIsDark(void) {
@@ -159,28 +161,18 @@ static BOOL THSXSheetIsDark(void) {
     NSString *path = [[doc stringByAppendingPathComponent:@"THSX"] stringByAppendingPathComponent:@"theme.txt"];
     NSString *mode = [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL]
                       stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
-
     if ([mode isEqualToString:@"light"]) {
         dark = NO;
     } else if ([mode isEqualToString:@"dark"]) {
         dark = YES;
     } else {
-        // 采样：当前页面根视图 > tab 选中页 > 窗口背景
-        CGFloat brightness = -1;
         UIWindow *win = THSXKeyWindow();
-        if (win) {
-            UIViewController *top = THSXTopVisibleVC(win.rootViewController, 0);
-            if (top.isViewLoaded) brightness = THSXColorBrightness(top.view.backgroundColor);
-            if (brightness < 0) {
-                UIViewController *tabVC = THSXFindTabController(win.rootViewController, 0);
-                if ([tabVC isKindOfClass:[UITabBarController class]]) {
-                    UIViewController *sel = ((UITabBarController *)tabVC).selectedViewController;
-                    if (sel.isViewLoaded) brightness = THSXColorBrightness(sel.view.backgroundColor);
-                }
-            }
-            if (brightness < 0) brightness = THSXColorBrightness(win.backgroundColor);
+        CGFloat area = 0, brightness = -1;
+        if (win) THSXScanBackground(win.rootViewController.view, &area, &brightness, 0);
+        if (brightness >= 0) {
+            dark = (brightness < 0.5);
+            THSXLog(@"主题：最大背景亮度=%.2f -> %@", brightness, dark ? @"夜间" : @"日间");
         }
-        if (brightness >= 0) dark = (brightness < 0.5);
     }
     cached = dark;
     cachedAt = now;
@@ -193,13 +185,11 @@ static UIColor *THSXSheetCardColor(void) {
 }
 
 static UIColor *THSXSheetBorderColor(void) {
-    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.10]
-                             : [UIColor colorWithWhite:0 alpha:0.10];
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.10] : [UIColor colorWithWhite:0 alpha:0.10];
 }
 
 static UIColor *THSXSheetHandleColor(void) {
-    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.28]
-                             : [UIColor colorWithWhite:0 alpha:0.22];
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.28] : [UIColor colorWithWhite:0 alpha:0.22];
 }
 
 static UIColor *THSXSheetDimColor(void) {
