@@ -10,8 +10,15 @@
 #import <math.h>
 
 static dispatch_source_t gBarTimer = nil;
+static dispatch_source_t gFastTimer = nil;
+static IMP gOrigRowLayout = NULL;
 static __weak UIView *gRow = nil;          // [70,0 360x44]
 static __weak UIView *gCommunityCell = nil; // [90,0 90x44]
+
+@interface THSXStockBar ()
++ (void)relayoutRow:(UIView *)row communityCell:(UIView *)cell;
++ (void)attachLayoutHookToRow:(UIView *)row;
+@end
 
 @implementation THSXStockBar
 
@@ -73,6 +80,39 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
     [CATransaction commit];
 }
 
+#pragma mark - 让“重排”成为这一行最后一次布局
+
+static void THSXRowLayoutHook(id self, SEL _cmd);
+
++ (void)attachLayoutHookToRow:(UIView *)row {
+    if (!row) return;
+    static const void *kHookedKey = &kHookedKey;
+    if (objc_getAssociatedObject(row, kHookedKey)) return;
+    if (![THSXNameOf(row) isEqualToString:@"UIView"]) return;   // 只处理普通 UIView 容器
+
+    static Class rowSubclass = Nil;
+    if (!rowSubclass) {
+        Method m = class_getInstanceMethod([UIView class], @selector(layoutSubviews));
+        gOrigRowLayout = method_getImplementation(m);
+        rowSubclass = objc_allocateClassPair([UIView class], "THSXStockBarRow", 0);
+        class_addMethod(rowSubclass, @selector(layoutSubviews), (IMP)THSXRowLayoutHook,
+                        method_getTypeEncoding(m));
+        objc_registerClassPair(rowSubclass);
+    }
+    object_setClass(row, rowSubclass);
+    objc_setAssociatedObject(row, kHookedKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    THSXLog(@"STOCK 底栏行已挂布局钩子（%@）", THSXNameOf(row));
+}
+
+static void THSXRowLayoutHook(id self, SEL _cmd) {
+    if (gOrigRowLayout) ((void (*)(id, SEL))gOrigRowLayout)(self, _cmd);
+    UIView *row = gRow;
+    UIView *cell = gCommunityCell;
+    if (row && cell && self == (id)row) {
+        [THSXStockBar relayoutRow:row communityCell:cell];
+    }
+}
+
 #pragma mark - 入口
 
 + (void)applyLayout {
@@ -96,6 +136,7 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
 
     gRow = row;
     gCommunityCell = cell;
+    [self attachLayoutHookToRow:row];
     [self relayoutRow:row communityCell:cell];
 }
 
@@ -117,7 +158,8 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
             dispatch_resume(gBarTimer);
 
             // 快速：底栏出现后高频纠正（App 一重排就抢回来）
-            dispatch_source_t fast = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            gFastTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+            dispatch_source_t fast = gFastTimer;
             dispatch_source_set_timer(fast,
                                       dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
                                       (uint64_t)(0.12 * NSEC_PER_SEC),

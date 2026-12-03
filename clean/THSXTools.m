@@ -203,8 +203,24 @@ static UIColor *THSXSheetHandleColor(void) {
 }
 
 static UIColor *THSXSheetDimColor(void) {
-    return THSXSheetIsDark() ? [UIColor colorWithWhite:0 alpha:0.42]
-                             : [UIColor colorWithWhite:0 alpha:0.26];
+    // 默认不要遮罩；Documents/THSX/dim.txt 写 0~1 可自定义浓度
+    static CGFloat alpha = -1;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (alpha >= 0 && now - cachedAt < 2.0) return [UIColor colorWithWhite:0 alpha:alpha];
+
+    CGFloat v = 0.0;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) doc = NSTemporaryDirectory();
+    NSString *path = [[doc stringByAppendingPathComponent:@"THSX"] stringByAppendingPathComponent:@"dim.txt"];
+    NSString *cfg = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
+    if (cfg.length) {
+        CGFloat x = [[cfg stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] floatValue];
+        if (x >= 0 && x <= 0.9) v = x;
+    }
+    alpha = v;
+    cachedAt = now;
+    return [UIColor colorWithWhite:0 alpha:alpha];
 }
 
 #pragma mark - 浮窗宿主
