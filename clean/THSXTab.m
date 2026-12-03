@@ -20,7 +20,6 @@ static NSTimeInterval gStartTime = 0;
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth;
 + (UIView *)tabBarViewOf:(UIViewController *)tabVC;
 + (void)clearBarBackground:(UIView *)bar;
-+ (void)extendChildViewsIn:(UITabBarController *)tc;
 + (void)installSwipeOnBar:(UIView *)bar;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
 @end
@@ -253,9 +252,6 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
             std.barTintColor = nil;
             std.opaque = NO;
         }
-
-        // 页面高度延伸到底（底栏不透明时页面只有 849，底部是父容器底色）
-        [self extendChildViewsIn:tc];
     }
 }
 
@@ -287,18 +283,6 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     if (dirty) THSXLog(@"TAB 底栏背景已清空（%@）", THSXNameOf(bar));
 }
 
-+ (void)extendChildViewsIn:(UITabBarController *)tc {
-    CGRect b = tc.view.bounds;
-    if (b.size.height < 100) return;
-    for (UIViewController *child in tc.viewControllers) {
-        if (!child.isViewLoaded) continue;
-        UIView *v = child.view;
-        if (fabs(v.frame.size.height - b.size.height) < 0.5) continue;
-        v.frame = b;
-        v.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        THSXLog(@"TAB 页面延伸到底部 %.0f（%@）", b.size.height, THSXNameOf(child));
-    }
-}
 
 #pragma mark - 左右滑动切页
 

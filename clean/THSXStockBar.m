@@ -1,13 +1,17 @@
 //
 //  THSXStockBar.m
-//  股票详情页底栏：只隐藏「社区」，其余三个按钮均分底栏宽度
+//  股票详情页底栏：隐藏「社区」，其余按钮均分底栏宽度
+//  关键点：App 每次布局都会重排这些格子，所以必须在它布局完之后再写一次（见 applyLayout）
 //
 
 #import "THSXStockBar.h"
 #import "THSXCore.h"
 #import <objc/runtime.h>
+#import <math.h>
 
 static dispatch_source_t gBarTimer = nil;
+static __weak UIView *gRow = nil;          // [70,0 360x44]
+static __weak UIView *gCommunityCell = nil; // [90,0 90x44]
 
 @implementation THSXStockBar
 
@@ -26,7 +30,74 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
     return nil;
 }
 
-#pragma mark - 改造
+#pragma mark - 均分
+
++ (void)relayoutRow:(UIView *)row communityCell:(UIView *)cell {
+    if (!row || !cell) return;
+
+    if (!cell.hidden) {
+        cell.hidden = YES;
+        THSXLog(@"STOCK 详情页底栏：已隐藏「社区」");
+    }
+
+    NSMutableArray<UIView *> *visible = [NSMutableArray array];
+    for (UIView *sub in row.subviews) {
+        if (sub.hidden) continue;
+        if (sub.bounds.size.height < 40 || sub.bounds.size.height > 48) continue;
+        if (sub.bounds.size.width < 40) continue;
+        [visible addObject:sub];
+    }
+    if (visible.count < 2) return;
+
+    CGFloat rowW = row.bounds.size.width > 10 ? row.bounds.size.width : 360;
+    CGFloat cellW = rowW / (CGFloat)visible.count;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSUInteger i = 0; i < visible.count; i++) {
+        UIView *c = visible[i];
+        CGRect want = CGRectMake(cellW * (CGFloat)i, 0, cellW, 44);
+        if (!CGRectEqualToRect(c.frame, want)) c.frame = want;
+
+        // 格子内部的按钮/图标跟着居中
+        for (UIView *sub in c.subviews) {
+            CGFloat w = sub.bounds.size.width;
+            if (w <= 0 || w > cellW) continue;
+            CGRect f = sub.frame;
+            if (fabs(f.origin.x - (cellW - w) / 2.0) > 0.5) {
+                f.origin.x = (cellW - w) / 2.0;
+                sub.frame = f;
+            }
+        }
+    }
+    [CATransaction commit];
+}
+
+#pragma mark - 入口
+
++ (void)applyLayout {
+    if (gRow && gCommunityCell) {
+        [self relayoutRow:gRow communityCell:gCommunityCell];
+        return;
+    }
+    [self ensureBar];
+}
+
++ (void)ensureBar {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+
+    UIButton *community = THSXFindButtonWithTitle(key, @"社区", 0);
+    if (!community) return;
+
+    UIView *cell = community.superview;
+    UIView *row = cell.superview;
+    if (!cell || !row) return;
+
+    gRow = row;
+    gCommunityCell = cell;
+    [self relayoutRow:row communityCell:cell];
+}
 
 + (void)startWatching {
     static dispatch_once_t once;
@@ -45,52 +116,6 @@ static UIButton *THSXFindButtonWithTitle(UIView *root, NSString *title, NSIntege
             [self ensureBar];
         });
     });
-}
-
-+ (void)ensureBar {
-    UIWindow *key = THSXKeyWindow();
-    if (!key) return;
-
-    UIButton *community = THSXFindButtonWithTitle(key, @"社区", 0);
-    if (!community) return;
-
-    UIView *cell = community.superview;      // [90,0 90x44]
-    UIView *row = cell.superview;            // [70,0 360x44]
-    if (!cell || !row) return;
-
-    if (!cell.hidden) {
-        cell.hidden = YES;
-        THSXLog(@"STOCK 详情页底栏：已隐藏「社区」");
-    }
-
-    // 收集仍然可见的格子（下单 / 删自选 / 功能）
-    NSMutableArray<UIView *> *visible = [NSMutableArray array];
-    for (UIView *sub in row.subviews) {
-        if (sub.hidden) continue;
-        if (sub.bounds.size.height < 40 || sub.bounds.size.height > 48) continue;
-        if (sub.bounds.size.width < 40) continue;
-        [visible addObject:sub];
-    }
-    if (visible.count < 2) return;
-
-    CGFloat rowW = row.bounds.size.width > 10 ? row.bounds.size.width : 360;
-    CGFloat cellW = rowW / (CGFloat)visible.count;
-
-    for (NSUInteger i = 0; i < visible.count; i++) {
-        UIView *c = visible[i];
-        CGRect want = CGRectMake(cellW * (CGFloat)i, 0, cellW, 44);
-        if (!CGRectEqualToRect(c.frame, want)) {
-            c.frame = want;
-            // 格子内部的按钮/图标跟着居中
-            for (UIView *sub in c.subviews) {
-                CGFloat w = sub.bounds.size.width;
-                if (w <= 0 || w > cellW) continue;
-                CGRect f = sub.frame;
-                f.origin.x = (cellW - w) / 2.0;
-                sub.frame = f;
-            }
-        }
-    }
 }
 
 @end

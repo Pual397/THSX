@@ -117,6 +117,54 @@ static void THSXWarmUpHomeData(void) {
     THSXLog(@"首页已预热，我的应用=%ld", (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1));
 }
 
+#pragma mark - 主题（日间 / 夜间）
+
+static BOOL THSXSheetIsDark(void) {
+    static BOOL cached = YES;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (now - cachedAt < 1.0) return cached;
+
+    BOOL dark = YES;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) doc = NSTemporaryDirectory();
+    NSString *path = [[doc stringByAppendingPathComponent:@"THSX"] stringByAppendingPathComponent:@"theme.txt"];
+    NSString *mode = [[NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL]
+                      stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
+
+    if ([mode isEqualToString:@"light"]) {
+        dark = NO;
+    } else if ([mode isEqualToString:@"dark"]) {
+        dark = YES;
+    } else {
+        UIWindow *win = THSXKeyWindow();
+        if (win && win.traitCollection.userInterfaceStyle == UIUserInterfaceStyleLight) dark = NO;
+    }
+    cached = dark;
+    cachedAt = now;
+    return dark;
+}
+
+static UIColor *THSXSheetCardColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithRed:0.08 green:0.08 blue:0.09 alpha:0.99]
+                             : [UIColor colorWithWhite:0.97 alpha:0.99];
+}
+
+static UIColor *THSXSheetBorderColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.10]
+                             : [UIColor colorWithWhite:0 alpha:0.10];
+}
+
+static UIColor *THSXSheetHandleColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:1 alpha:0.28]
+                             : [UIColor colorWithWhite:0 alpha:0.22];
+}
+
+static UIColor *THSXSheetDimColor(void) {
+    return THSXSheetIsDark() ? [UIColor colorWithWhite:0 alpha:0.42]
+                             : [UIColor colorWithWhite:0 alpha:0.26];
+}
+
 #pragma mark - 浮窗宿主
 
 @interface THSXSheetHostVC : UIViewController <UIGestureRecognizerDelegate>
@@ -134,7 +182,7 @@ static void THSXWarmUpHomeData(void) {
     self.view.backgroundColor = [UIColor clearColor];
 
     self.dimView = [[UIView alloc] initWithFrame:self.view.bounds];
-    self.dimView.backgroundColor = [UIColor colorWithWhite:0 alpha:0.42];
+    self.dimView.backgroundColor = THSXSheetDimColor();
     self.dimView.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     UITapGestureRecognizer *dimTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismiss)];
     [self.dimView addGestureRecognizer:dimTap];
@@ -148,15 +196,15 @@ static void THSXWarmUpHomeData(void) {
     [self.view addSubview:self.tabCatcher];
 
     self.card = [[UIView alloc] initWithFrame:CGRectZero];
-    self.card.backgroundColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.09 alpha:0.99];
+    self.card.backgroundColor = THSXSheetCardColor();
     self.card.layer.cornerRadius = 18;
     self.card.layer.borderWidth = 1;
-    self.card.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.10].CGColor;
+    self.card.layer.borderColor = THSXSheetBorderColor().CGColor;
     self.card.clipsToBounds = YES;
     [self.view addSubview:self.card];
 
     UIView *handle = [[UIView alloc] initWithFrame:CGRectMake(0, 8, 40, 4)];
-    handle.backgroundColor = [UIColor colorWithWhite:1 alpha:0.28];
+    handle.backgroundColor = THSXSheetHandleColor();
     handle.layer.cornerRadius = 2;
     handle.tag = 0x7B5D0004;
     [self.card addSubview:handle];
@@ -188,6 +236,18 @@ static void THSXWarmUpHomeData(void) {
 
 - (void)dismiss {
     [THSXTools hide];
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (@available(iOS 13.0, *)) {
+        if (previous && previous.userInterfaceStyle == self.traitCollection.userInterfaceStyle) return;
+    }
+    self.dimView.backgroundColor = THSXSheetDimColor();
+    self.card.backgroundColor = THSXSheetCardColor();
+    self.card.layer.borderColor = THSXSheetBorderColor().CGColor;
+    UIView *handle = [self.card viewWithTag:0x7B5D0004];
+    handle.backgroundColor = THSXSheetHandleColor();
 }
 
 - (void)viewDidLayoutSubviews {
@@ -410,6 +470,8 @@ static void THSXWarmUpHomeData(void) {
     win.windowLevel = UIWindowLevelAlert + 5;
     win.backgroundColor = [UIColor clearColor];
     win.tag = THSX_SHEET_TAG;
+    // 跟随 App 当前外观（同花顺日间/夜间会改 overrideUserInterfaceStyle）
+    win.overrideUserInterfaceStyle = key.overrideUserInterfaceStyle;
 
     THSXSheetHostVC *host = [[THSXSheetHostVC alloc] init];
     host.gridVC = [self makeGridVC];
