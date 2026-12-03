@@ -474,13 +474,13 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
         bx = screen.size.width - 66;
         by = screen.size.height * 0.42;
     }
-    gBallWindow = [self makeWindowAtLevel:UIWindowLevelAlert + 3
+    gBallWindow = [self makeWindowAtLevel:UIWindowLevelAlert + 8
                                     frame:CGRectMake(bx, by, 54, 54)];
     THSXBallVC *ballVC = [[THSXBallVC alloc] init];
     gBallWindow.rootViewController = ballVC;
     gBallWindow.hidden = NO;
 
-    gPanelWindow = [self makeWindowAtLevel:UIWindowLevelAlert + 4 frame:screen];
+    gPanelWindow = [self makeWindowAtLevel:UIWindowLevelAlert + 9 frame:screen];
     gPanelVC = [[THSXPanelVC alloc] init];
     gPanelWindow.rootViewController = gPanelVC;
     gPanelWindow.hidden = YES;
