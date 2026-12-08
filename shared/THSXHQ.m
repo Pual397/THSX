@@ -20,6 +20,40 @@
 static dispatch_source_t gHQTimer = nil;
 static BOOL gHooksInstalled = NO;
 static NSMutableArray<NSString *> *gInstallNotes = nil;
+static BOOL gReviewHooked = NO, gFuncModuleHooked = NO, gFuncViewHooked = NO, gEssentialsHooked = NO;
+
+/// Swift 类在运行时的名字是 _TtC20HXHQMarketEssentials20MarketEssentialsDSL，
+/// NSClassFromString(@"HXHQMarketEssentials.MarketEssentialsDSL") 拿不到，只能按后缀扫。
+static Class THSXClassBySuffix(NSString *suffix) {
+    static NSArray<NSString *> *cache = nil;
+    static NSMutableDictionary<NSString *, NSString *> *map = nil;
+    if (!cache) {
+        NSMutableArray<NSString *> *arr = [NSMutableArray array];
+        int count = objc_getClassList(NULL, 0);
+        if (count > 0) {
+            Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * (size_t)count);
+            if (classes) {
+                count = objc_getClassList(classes, count);
+                for (int i = 0; i < count; i++) {
+                    const char *n = class_getName(classes[i]);
+                    if (!n) continue;
+                    NSString *s = [NSString stringWithUTF8String:n];
+                    if (s.length) [arr addObject:s];
+                }
+                free(classes);
+            }
+        }
+        cache = [arr copy];
+        map = [NSMutableDictionary dictionary];
+    }
+    if (!suffix.length) return Nil;
+    NSString *hit = map[suffix];
+    if (hit) return NSClassFromString(hit);
+    for (NSString *name in cache) {
+        if ([name hasSuffix:suffix]) { map[suffix] = name; return NSClassFromString(name); }
+    }
+    return Nil;
+}
 
 static void THSXHQNote(NSString *s) {
     if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
@@ -199,54 +233,67 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
     if ([THSXHQ shouldClean:@"functions"]) THSXHideIfNeeded((UIView *)self);
 }
 
+#pragma mark - 收盘点评卡（Swift：HXHQMarketEssentials.MarketEssentialsDSL）
+
+static CGSize (*gOrigEssentialsSize)(id, SEL, CGSize);
+
+static CGSize HK_EssentialsSize(id self, SEL _cmd, CGSize size) {
+    if ([THSXHQ shouldClean:@"review"]) {
+        CGSize z = CGSizeMake(size.width, 0.0);
+        return z;
+    }
+    return gOrigEssentialsSize ? gOrigEssentialsSize(self, _cmd, size) : size;
+}
+
 #pragma mark - 安装 / 巡检
 
 + (void)installHooks {
-    if (gHooksInstalled) return;
-    gHooksInstalled = YES;
     if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
-    [gInstallNotes removeAllObjects];
 
-    // 先记下这几个类在本版 App 里到底存不存在（这是上次"装了没变化"的判据）
-    NSArray<NSString *> *probe = @[@"HXHQMarketReviewCard", @"HXHQMarketReviewCardView",
-                                   @"HXHQMarketReviewModel", @"HXHQDaPanCommentView",
-                                   @"HXHQHUFunctionsModule", @"HXHQHUFunctionsView",
-                                   @"HXHQHUFunctionsCell"];
-    for (NSString *name in probe) {
-        Class c = NSClassFromString(name);
-        THSXHQNote([NSString stringWithFormat:@"%@ %@%@", name,
-                    c ? @"存在" : @"不存在",
-                    c ? [NSString stringWithFormat:@" (super=%@)", THSXNameOf([c superclass])] : @""]);
+    if (!gReviewHooked) {
+        Class review = NSClassFromString(@"HXHQMarketReviewCard");
+        if (review) {
+            gReviewHooked = YES;
+            THSXHQNote(@"HXHQMarketReviewCard 存在（旧版 DSL 卡，本版可能未使用）");
+            THSXHQSwap(review, @"getCardHeight", (IMP)HK_ReviewHeight, (IMP *)&gOrigReviewHeight);
+            THSXHQSwap(review, @"sizeThatFits:", (IMP)HK_ReviewSizeThatFits, (IMP *)&gOrigReviewSizeThatFits);
+            THSXHQSwap(review, @"needShowCommnetView", (IMP)HK_ReviewNeedComment, (IMP *)&gOrigReviewNeedComment);
+            THSXHQSwap(review, @"needShowReviewView", (IMP)HK_ReviewNeedReview, (IMP *)&gOrigReviewNeedReview);
+            THSXHQSwap(review, @"setupUI", (IMP)HK_ReviewSetupUI, (IMP *)&gOrigReviewSetupUI);
+            THSXHQSwap(review, @"updateViews", (IMP)HK_ReviewUpdateViews, (IMP *)&gOrigReviewUpdateViews);
+            THSXHQSwap(review, @"onDSLPageAppeared", (IMP)HK_ReviewPageAppeared, (IMP *)&gOrigReviewPageAppeared);
+            THSXHQSwap(review, @"requestComment", (IMP)HK_ReviewRequestComment, (IMP *)&gOrigReviewRequestComment);
+        }
     }
 
-    Class review = NSClassFromString(@"HXHQMarketReviewCard");
-    if (review) {
-        THSXHQSwap(review, @"getCardHeight", (IMP)HK_ReviewHeight, (IMP *)&gOrigReviewHeight);
-        THSXHQSwap(review, @"sizeThatFits:", (IMP)HK_ReviewSizeThatFits, (IMP *)&gOrigReviewSizeThatFits);
-        THSXHQSwap(review, @"needShowCommnetView", (IMP)HK_ReviewNeedComment, (IMP *)&gOrigReviewNeedComment);
-        THSXHQSwap(review, @"needShowReviewView", (IMP)HK_ReviewNeedReview, (IMP *)&gOrigReviewNeedReview);
-        THSXHQSwap(review, @"setupUI", (IMP)HK_ReviewSetupUI, (IMP *)&gOrigReviewSetupUI);
-        THSXHQSwap(review, @"updateViews", (IMP)HK_ReviewUpdateViews, (IMP *)&gOrigReviewUpdateViews);
-        THSXHQSwap(review, @"onDSLPageAppeared", (IMP)HK_ReviewPageAppeared, (IMP *)&gOrigReviewPageAppeared);
-        THSXHQSwap(review, @"requestComment", (IMP)HK_ReviewRequestComment, (IMP *)&gOrigReviewRequestComment);
-        THSXLog(@"HQ 已挂 HXHQMarketReviewCard（收盘点评卡片）");
+    if (!gFuncModuleHooked) {
+        Class funcModule = NSClassFromString(@"HXHQHUFunctionsModule");
+        if (funcModule) {
+            gFuncModuleHooked = YES;
+            THSXHQSwap(funcModule, @"contentHeight", (IMP)HK_FuncModuleHeight, (IMP *)&gOrigFuncModuleHeight);
+            THSXHQSwap(funcModule, @"cellForModule", (IMP)HK_FuncModuleCell, (IMP *)&gOrigFuncModuleCell);
+            THSXHQSwap(funcModule, @"startRequest", (IMP)HK_FuncModuleStartRequest, (IMP *)&gOrigFuncModuleStartRequest);
+        }
     }
 
-    Class funcModule = NSClassFromString(@"HXHQHUFunctionsModule");
-    if (funcModule) {
-        THSXHQSwap(funcModule, @"contentHeight", (IMP)HK_FuncModuleHeight, (IMP *)&gOrigFuncModuleHeight);
-        THSXHQSwap(funcModule, @"cellForModule", (IMP)HK_FuncModuleCell, (IMP *)&gOrigFuncModuleCell);
-        THSXHQSwap(funcModule, @"startRequest", (IMP)HK_FuncModuleStartRequest, (IMP *)&gOrigFuncModuleStartRequest);
-        THSXLog(@"HQ 已挂 HXHQHUFunctionsModule（功能宫格模块）");
+    if (!gFuncViewHooked) {
+        Class funcView = NSClassFromString(@"HXHQHUFunctionsView");
+        if (funcView) {
+            gFuncViewHooked = YES;
+            THSXHQSwap(funcView, @"contentHeight", (IMP)HK_FuncViewHeight, (IMP *)&gOrigFuncViewHeight);
+            THSXHQSwap(funcView, @"layoutSubviews", (IMP)HK_FuncViewLayout, (IMP *)&gOrigFuncViewLayout);
+        }
     }
 
-    Class funcView = NSClassFromString(@"HXHQHUFunctionsView");
-    if (funcView) {
-        THSXHQSwap(funcView, @"contentHeight", (IMP)HK_FuncViewHeight, (IMP *)&gOrigFuncViewHeight);
-        THSXHQSwap(funcView, @"layoutSubviews", (IMP)HK_FuncViewLayout, (IMP *)&gOrigFuncViewLayout);
-        THSXLog(@"HQ 已挂 HXHQHUFunctionsView（宫格视图）");
-    } else {
-        THSXHQNote(@"HXHQHUFunctionsView 不存在，宫格视图 hook 未装");
+    // Swift 类可能随动态库延迟加载，所以这里每次巡检都补一次（成功后打标）
+    if (!gEssentialsHooked) {
+        Class essentials = THSXClassBySuffix(@"MarketEssentialsDSL");
+        if (essentials) {
+            gEssentialsHooked = YES;
+            THSXHQSwap(essentials, @"sizeThatFits:", (IMP)HK_EssentialsSize, (IMP *)&gOrigEssentialsSize);
+            THSXHQNote([NSString stringWithFormat:@"已挂 %@ -sizeThatFits:（收盘点评卡压 0）",
+                        NSStringFromClass(essentials)]);
+        }
     }
 }
 
@@ -270,6 +317,7 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
 }
 
 + (void)sweep {
+    if (!gEssentialsHooked) [self installHooks];
     if (![self anyCleanEnabled]) return;
     UIWindow *key = THSXKeyWindow();
     if (!key) return;
