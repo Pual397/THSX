@@ -6,6 +6,7 @@
 #import "THSXDiag.h"
 #import "THSXHome.h"
 #import "THSXTools.h"
+#import "THSXHQ.h"
 
 #define THSX_WINDOW_TAG 0x7B5D0001
 
@@ -111,6 +112,8 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 - (void)shareLast;
 - (void)clearEvents;
 - (void)close;
+- (void)toggleHQClean;
+- (void)scanHQPage;
 - (void)toggleHome;
 - (void)rowsMinus;
 - (void)rowsPlus;
@@ -159,8 +162,8 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.row2 = @[
         [self button:@"工具浮窗" action:@selector(showTools)],
         [self button:@"工具诊断" action:@selector(showToolsDiagnose)],
-        [self button:@"行数-" action:@selector(rowsMinus)],
-        [self button:@"行数+" action:@selector(rowsPlus)],
+        [self button:@"行情清理" action:@selector(toggleHQClean)],
+        [self button:@"行情扫描" action:@selector(scanHQPage)],
     ];
     for (UIButton *b in self.row2) [self.card addSubview:b];
 
@@ -354,9 +357,29 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 }
 
 - (void)refreshHomeButtons {
-    BOOL on = [THSXHome enabled];
-    self.statusLabel.text = [NSString stringWithFormat:@"首页精简=%@ 行数=%ld · 长按行情呼出工具浮窗",
-                             on ? @"开" : @"关", (long)[THSXHome rows]];
+    BOOL on = [THSXHQ anyCleanEnabled];
+    self.statusLabel.text = [NSString stringWithFormat:@"行情清理=%@（%@）· 长按行情呼出工具浮窗",
+                             on ? @"开" : @"关",
+                             on ? [[THSXHQ cleanTokens] componentsJoinedByString:@","] : @"保持原样"];
+}
+
+#pragma mark 行情页清理
+
+- (void)toggleHQClean {
+    BOOL on = ![THSXHQ anyCleanEnabled];
+    [THSXHQ setCleanEnabled:on];
+    [self refreshHomeButtons];
+}
+
+- (void)scanHQPage {
+    NSString *text = [THSXHQ scanReport];
+    NSString *path = [THSXDiag saveAndCopy:text name:@"hq-scan"];
+    self.textView.text = text;
+    self.lastCapturePath = path;
+    self.statusLabel.text = [NSString stringWithFormat:@"行情扫描 %lu 字符 · %@",
+                             (unsigned long)text.length, path.lastPathComponent];
+    [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
 }
 
 - (void)toggleHome {    BOOL on = ![THSXHome enabled];
