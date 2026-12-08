@@ -18,6 +18,12 @@
 
 static dispatch_source_t gHQTimer = nil;
 static BOOL gHooksInstalled = NO;
+static NSMutableArray<NSString *> *gInstallNotes = nil;
+
+static void THSXHQNote(NSString *s) {
+    if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
+    if (s) [gInstallNotes addObject:s];
+}
 
 #pragma mark - 配置
 
@@ -92,6 +98,7 @@ static void THSXHQSwap(Class cls, NSString *selName, IMP newImp, IMP *outOrig) {
     Method m = class_getInstanceMethod(cls, sel);
     if (!m) {
         THSXLog(@"HQ 跳过（类里没有这个方法）%@ -%@", NSStringFromClass(cls), selName);
+        THSXHQNote([NSString stringWithFormat:@"  缺少方法 %@ -%@", NSStringFromClass(cls), selName]);
         return;
     }
     if (outOrig) *outOrig = method_getImplementation(m);
@@ -196,6 +203,20 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
 + (void)installHooks {
     if (gHooksInstalled) return;
     gHooksInstalled = YES;
+    if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
+    [gInstallNotes removeAllObjects];
+
+    // 先记下这几个类在本版 App 里到底存不存在（这是上次"装了没变化"的判据）
+    NSArray<NSString *> *probe = @[@"HXHQMarketReviewCard", @"HXHQMarketReviewCardView",
+                                   @"HXHQMarketReviewModel", @"HXHQDaPanCommentView",
+                                   @"HXHQHUFunctionsModule", @"HXHQHUFunctionsView",
+                                   @"HXHQHUFunctionsCell"];
+    for (NSString *name in probe) {
+        Class c = NSClassFromString(name);
+        THSXHQNote([NSString stringWithFormat:@"%@ %@%@", name,
+                    c ? @"存在" : @"不存在",
+                    c ? [NSString stringWithFormat:@" (super=%@)", THSXNameOf([c superclass])] : @""]);
+    }
 
     Class review = NSClassFromString(@"HXHQMarketReviewCard");
     if (review) {
@@ -208,8 +229,6 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
         THSXHQSwap(review, @"onDSLPageAppeared", (IMP)HK_ReviewPageAppeared, (IMP *)&gOrigReviewPageAppeared);
         THSXHQSwap(review, @"requestComment", (IMP)HK_ReviewRequestComment, (IMP *)&gOrigReviewRequestComment);
         THSXLog(@"HQ 已挂 HXHQMarketReviewCard（收盘点评卡片）");
-    } else {
-        THSXLog(@"HQ 没找到 HXHQMarketReviewCard");
     }
 
     Class funcModule = NSClassFromString(@"HXHQHUFunctionsModule");
@@ -218,8 +237,6 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
         THSXHQSwap(funcModule, @"cellForModule", (IMP)HK_FuncModuleCell, (IMP *)&gOrigFuncModuleCell);
         THSXHQSwap(funcModule, @"startRequest", (IMP)HK_FuncModuleStartRequest, (IMP *)&gOrigFuncModuleStartRequest);
         THSXLog(@"HQ 已挂 HXHQHUFunctionsModule（功能宫格模块）");
-    } else {
-        THSXLog(@"HQ 没找到 HXHQHUFunctionsModule");
     }
 
     Class funcView = NSClassFromString(@"HXHQHUFunctionsView");
@@ -228,7 +245,7 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
         THSXHQSwap(funcView, @"layoutSubviews", (IMP)HK_FuncViewLayout, (IMP *)&gOrigFuncViewLayout);
         THSXLog(@"HQ 已挂 HXHQHUFunctionsView（宫格视图）");
     } else {
-        THSXLog(@"HQ 没找到 HXHQHUFunctionsView");
+        THSXHQNote(@"HXHQHUFunctionsView 不存在，宫格视图 hook 未装");
     }
 }
 
@@ -279,71 +296,173 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
 
 @end
 
-#pragma mark - 诊断：行情页结构扫描
+#pragma mark - 诊断：行情页结构扫描 v2
 
 #if THSX_DIAG
 
-static NSString *THSXHQFrame(CGRect r) {
+static NSString *THSXHQFrameStr(CGRect r) {
     return [NSString stringWithFormat:@"{%.0f,%.0f %.0fx%.0f}", r.origin.x, r.origin.y, r.size.width, r.size.height];
 }
 
-static void THSXHQAppendAncestors(NSMutableString *sb, UIView *view, NSInteger maxUp) {
+static NSString *THSXHQCleanText(NSString *s, NSUInteger max) {
+    if (![s isKindOfClass:[NSString class]] || s.length == 0) return @"";
+    NSString *t = [s stringByReplacingOccurrencesOfString:@"\n" withString:@" "];
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (t.length > max) t = [[t substringToIndex:max] stringByAppendingString:@"…"];
+    return t;
+}
+
+static NSString *THSXHQChainOf(UIView *view, NSInteger maxUp) {
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
     UIView *cur = view.superview;
     NSInteger n = 0;
     while (cur && n < maxUp) {
-        [sb appendFormat:@"      ↑ %@ %@ hidden=%d alpha=%.2f\n",
-         THSXNameOf(cur), THSXHQFrame(cur.frame), cur.hidden ? 1 : 0, cur.alpha];
+        [names addObject:[NSString stringWithFormat:@"%@ %@", THSXNameOf(cur), THSXHQFrameStr(cur.frame)]];
         cur = cur.superview;
         n++;
+    }
+    return [names componentsJoinedByString:@" ⊂ "];
+}
+
+static NSArray<NSString *> *THSXHQAllClasses(void) {
+    static NSArray<NSString *> *cache = nil;
+    if (cache) return cache;
+    int count = objc_getClassList(NULL, 0);
+    if (count <= 0) return @[];
+    Class *classes = (__unsafe_unretained Class *)malloc(sizeof(Class) * (size_t)count);
+    if (!classes) return @[];
+    count = objc_getClassList(classes, count);
+    NSMutableArray<NSString *> *arr = [NSMutableArray arrayWithCapacity:(NSUInteger)count];
+    for (int i = 0; i < count; i++) {
+        const char *n = class_getName(classes[i]);
+        if (!n) continue;
+        NSString *str = [NSString stringWithUTF8String:n];
+        if (str.length) [arr addObject:str];
+    }
+    free(classes);
+    cache = [arr copy];
+    return cache;
+}
+
+static void THSXHQGrabTexts(UIView *view, NSInteger depth, NSMutableArray<NSString *> *out) {
+    if (!view || depth > 4 || out.count >= 5) return;
+    if ([view isKindOfClass:[UILabel class]]) {
+        NSString *t = THSXHQCleanText(((UILabel *)view).text, 20);
+        if (t.length) [out addObject:t];
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        NSString *t = THSXHQCleanText([(UIButton *)view currentTitle], 20);
+        if (t.length) [out addObject:t];
+    }
+    for (UIView *sub in view.subviews) {
+        THSXHQGrabTexts(sub, depth + 1, out);
+        if (out.count >= 5) return;
+    }
+}
+
+/// 可见文字 + 祖先链：用来把屏幕上看到的「收盘点评 / 选股 / 打新日历」直接对回类名
+static void THSXHQAppendAnchors(NSMutableString *sb, UIView *view, NSInteger depth,
+                                NSMutableDictionary<NSString *, NSNumber *> *seen, NSInteger *budget) {
+    if (!view || depth > 26 || *budget <= 0) return;
+    if (!view.hidden && view.alpha > 0.05 && view.frame.size.width >= 6 && view.frame.size.height >= 6) {
+        NSString *raw = nil;
+        if ([view isKindOfClass:[UILabel class]]) raw = ((UILabel *)view).text;
+        else if ([view isKindOfClass:[UIButton class]]) raw = [(UIButton *)view currentTitle];
+        NSString *t = THSXHQCleanText(raw, 24);
+        if (t.length >= 2 && !seen[t]) {
+            seen[t] = @1;
+            (*budget)--;
+            [sb appendFormat:@"「%@」 %@ %@\n    ⊂ %@\n",
+             t, THSXNameOf(view), THSXHQFrameStr(view.frame), THSXHQChainOf(view, 8)];
+        }
+    }
+    for (UIView *sub in view.subviews) {
+        THSXHQAppendAnchors(sb, sub, depth + 1, seen, budget);
+        if (*budget <= 0) return;
+    }
+}
+
+static void THSXHQAppendScrolls(NSMutableString *sb, UIView *view, NSInteger depth, NSInteger *count) {
+    if (!view || depth > 26) return;
+    NSString *cls = NSStringFromClass([view class]);
+
+    if ([view isKindOfClass:[UIScrollView class]]) {
+        (*count)++;
+        UIScrollView *sv = (UIScrollView *)view;
+        NSString *extra = @"";
+        if ([sv isKindOfClass:[UITableView class]]) {
+            UITableView *tv = (UITableView *)sv;
+            NSMutableArray *rows = [NSMutableArray array];
+            NSInteger ns = [tv numberOfSections];
+            for (NSInteger i = 0; i < MIN(ns, 10); i++) [rows addObject:@([tv numberOfRowsInSection:i])];
+            extra = [NSString stringWithFormat:@" 表 sections=%ld rows=%@ ds=%@",
+                     (long)ns, [rows componentsJoinedByString:@","], THSXNameOf(tv.dataSource)];
+        } else if ([sv isKindOfClass:[UICollectionView class]]) {
+            UICollectionView *cv = (UICollectionView *)sv;
+            NSMutableArray *items = [NSMutableArray array];
+            NSInteger ns = [cv numberOfSections];
+            for (NSInteger i = 0; i < MIN(ns, 10); i++) [items addObject:@([cv numberOfItemsInSection:i])];
+            extra = [NSString stringWithFormat:@" 集合 sections=%ld items=%@ ds=%@ layout=%@",
+                     (long)ns, [items componentsJoinedByString:@","],
+                     THSXNameOf(cv.dataSource), THSXNameOf(cv.collectionViewLayout)];
+        }
+        [sb appendFormat:@"[滚动] %@ %@ content=%.0fx%.0f%@\n", THSXNameOf(view),
+         THSXHQFrameStr(sv.frame), sv.contentSize.width, sv.contentSize.height, extra];
+
+        NSArray *cells = nil;
+        if ([sv isKindOfClass:[UITableView class]]) cells = ((UITableView *)sv).visibleCells;
+        else if ([sv isKindOfClass:[UICollectionView class]]) cells = ((UICollectionView *)sv).visibleCells;
+        NSInteger shown = 0;
+        for (UIView *cell in cells) {
+            if (shown >= 24) break;
+            shown++;
+            NSMutableArray<NSString *> *texts = [NSMutableArray array];
+            THSXHQGrabTexts(cell, 0, texts);
+            [sb appendFormat:@"   cell %@ x=%.0f y=%.0f w=%.0f h=%.0f %@\n", THSXNameOf(cell),
+             cell.frame.origin.x, cell.frame.origin.y, cell.frame.size.width, cell.frame.size.height,
+             texts.count ? [NSString stringWithFormat:@"文本=%@", [texts componentsJoinedByString:@"|"]] : @""];
+            if (cells.count <= 6) {
+                NSMutableArray<NSString *> *subs = [NSMutableArray array];
+                for (UIView *sub in cell.contentView.subviews) {
+                    if (subs.count >= 8) break;
+                    [subs addObject:[NSString stringWithFormat:@"%@ %@", THSXNameOf(sub), THSXHQFrameStr(sub.frame)]];
+                }
+                [sb appendFormat:@"       内含 %@\n", [subs componentsJoinedByString:@", "]];
+            }
+        }
+    } else if ([cls containsString:@"WebView"] || [cls containsString:@"Webview"] || [cls containsString:@"Hummer"]) {
+        NSString *url = @"";
+        @try {
+            id u = [view valueForKey:@"URL"];
+            if (u) url = THSXHQCleanText([u description], 90);
+        } @catch (NSException *e) {}
+        [sb appendFormat:@"[H5] %@ %@ url=%@ 子视图=%lu\n", cls,
+         THSXHQFrameStr(view.frame), url, (unsigned long)view.subviews.count];
+    }
+
+    for (UIView *sub in view.subviews) {
+        THSXHQAppendScrolls(sb, sub, depth + 1, count);
     }
 }
 
 static void THSXHQAppendTree(NSMutableString *sb, UIView *view, NSInteger depth, NSInteger *budget) {
-    if (!view || *budget <= 0) return;
-    NSString *cls = NSStringFromClass([view class]);
-    BOOL interesting = [cls containsString:@"HXHQ"] || [cls containsString:@"DSL"] ||
-                       [cls containsString:@"Hummer"] || [cls containsString:@"StockModule"];
-    if (interesting) {
-        (*budget)--;
-        NSMutableString *pad = [NSMutableString string];
-        for (NSInteger i = 0; i < depth; i++) [pad appendString:@"  "];
-        [sb appendFormat:@"%@%@ %@ hidden=%d alpha=%.2f\n",
-         pad, cls, THSXHQFrame(view.frame), view.hidden ? 1 : 0, view.alpha];
-
-        // 带文字的一层顺手打出来（判断是不是「收盘点评」那块）
-        if ([view isKindOfClass:[UILabel class]]) {
-            NSString *t = ((UILabel *)view).text;
-            if (t.length) [sb appendFormat:@"%@   text=「%@」\n", pad, t.length > 40 ? [t substringToIndex:40] : t];
-        }
-    }
-    if (depth > 14) return;
+    if (!view || *budget <= 0 || depth > 22) return;
+    (*budget)--;
+    NSMutableString *pad = [NSMutableString string];
+    for (NSInteger i = 0; i < depth && i < 14; i++) [pad appendString:@"  "];
+    [sb appendFormat:@"%@%@ %@%@\n", pad, THSXNameOf(view), THSXHQFrameStr(view.frame),
+     view.hidden ? @" hidden" : @""];
     for (UIView *sub in view.subviews) {
         THSXHQAppendTree(sb, sub, depth + 1, budget);
         if (*budget <= 0) return;
     }
 }
 
-static void THSXHQAppendTables(NSMutableString *sb, UIView *view, NSInteger depth, NSInteger *found) {
-    if (!view || depth > 12) return;
-    if ([view isKindOfClass:[UITableView class]]) {
-        UITableView *tv = (UITableView *)view;
-        (*found)++;
-        [sb appendFormat:@"表 %@ %@ 行数=%ld dataSource=%@\n",
-         THSXNameOf(tv), THSXHQFrame(tv.frame),
-         (long)[tv numberOfRowsInSection:0],
-         THSXNameOf(tv.dataSource)];
-        for (UITableViewCell *cell in tv.visibleCells) {
-            NSMutableArray<NSString *> *names = [NSMutableArray array];
-            for (UIView *sub in cell.contentView.subviews) {
-                [names addObject:NSStringFromClass([sub class])];
-            }
-            [sb appendFormat:@"   行 h=%.1f cell=%@ 内含=%@\n",
-             cell.frame.size.height, THSXNameOf(cell),
-             [names componentsJoinedByString:@","]];
-        }
-    }
+static void THSXHQCountClasses(UIView *view, NSInteger depth, NSMutableDictionary<NSString *, NSNumber *> *counts) {
+    if (!view || depth > 30) return;
+    NSString *n = THSXNameOf(view);
+    counts[n] = @([counts[n] integerValue] + 1);
     for (UIView *sub in view.subviews) {
-        THSXHQAppendTables(sb, sub, depth + 1, found);
+        THSXHQCountClasses(sub, depth + 1, counts);
     }
 }
 
@@ -351,91 +470,120 @@ static void THSXHQAppendTables(NSMutableString *sb, UIView *view, NSInteger dept
 
 + (NSString *)scanReport {
     NSMutableString *sb = [NSMutableString string];
-    [sb appendString:@"=== 行情页扫描（THSX diag） ===\n"];
+    [sb appendString:@"=== 行情页扫描 v2（THSX diag）===\n"];
 
     NSDateFormatter *fmt = [[NSDateFormatter alloc] init];
     fmt.dateFormat = @"yyyy-MM-dd HH:mm:ss";
     [sb appendFormat:@"时间: %@\n", [fmt stringFromDate:[NSDate date]]];
-    [sb appendFormat:@"清理块: %@\n\n", [[THSXHQ cleanTokens] componentsJoinedByString:@","]];
+
+    NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
+    [sb appendFormat:@"App: %@ %@ (build %@)\n",
+     info[@"CFBundleName"] ?: @"?",
+     info[@"CFBundleShortVersionString"] ?: @"?",
+     info[@"CFBundleVersion"] ?: @"?"];
+    [sb appendFormat:@"壳: %@  清理块: %@\n",
+     NSClassFromString(@"THSXPanel") ? @"diag" : @"clean",
+     [[THSXHQ cleanTokens] componentsJoinedByString:@","]];
+
+    NSArray<UIWindow *> *wins = THSXAppWindows();
+    [sb appendFormat:@"窗口: %lu 个\n", (unsigned long)wins.count];
+    for (UIWindow *w in wins) {
+        [sb appendFormat:@"  %@ level=%.0f hidden=%d key=%d root=%@\n",
+         THSXHQFrameStr(w.bounds), w.windowLevel, w.hidden ? 1 : 0, w.isKeyWindow ? 1 : 0,
+         THSXNameOf(w.rootViewController)];
+    }
+
+    [sb appendString:@"\n---------- 0. hook 安装记录 ----------\n"];
+    if (gInstallNotes.count == 0) [sb appendString:@"（空）\n"];
+    for (NSString *line in gInstallNotes) [sb appendFormat:@"%@\n", line];
 
     UIWindow *key = THSXKeyWindow();
     if (!key) {
-        [sb appendString:@"拿不到 keyWindow\n"];
+        [sb appendString:@"\n拿不到 keyWindow\n"];
         return sb;
     }
 
-    // 1. VC 链
-    [sb appendString:@"---------- 1. VC 链 ----------\n"];
+    // ---------- 1. VC 链 ----------
+    [sb appendString:@"\n---------- 1. VC 链 ----------\n"];
     NSMutableString *pad = [NSMutableString string];
     UIViewController *vc = key.rootViewController;
+    UIView *root = key;
     NSInteger level = 0;
-    while (vc && level < 10) {
-        [sb appendFormat:@"%@%@ title=「%@」 presented=%@\n",
-         pad, THSXNameOf(vc), vc.title ?: @"", vc.presentedViewController ? THSXNameOf(vc.presentedViewController) : @"-"];
+    while (vc && level < 12) {
+        UIView *v = vc.isViewLoaded ? vc.view : nil;
+        [sb appendFormat:@"%@%@ view=%@ %@ 子视图=%lu title=「%@」\n",
+         pad, THSXNameOf(vc), THSXNameOf(v), v ? THSXHQFrameStr(v.frame) : @"-",
+         (unsigned long)v.subviews.count, vc.title ?: @""];
+        if (v && [NSStringFromClass([vc class]) containsString:@"HXHQ"]) root = v;
         [pad appendString:@"  "];
+
         UIViewController *next = vc.presentedViewController;
         if (!next) {
-            next = vc.childViewControllers.firstObject;
             if ([vc isKindOfClass:[UITabBarController class]]) {
                 next = ((UITabBarController *)vc).selectedViewController;
             } else if ([vc isKindOfClass:[UINavigationController class]]) {
                 next = ((UINavigationController *)vc).topViewController;
+            } else {
+                next = vc.childViewControllers.firstObject;
             }
         }
         vc = next;
         level++;
     }
+    [sb appendFormat:@"\n扫描根: %@ %@\n", THSXNameOf(root), THSXHQFrameStr(root.frame)];
 
-    // 2. 底栏标题
-    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
-    if ([tabVC isKindOfClass:[UITabBarController class]]) {
-        UITabBarController *tc = (UITabBarController *)tabVC;
-        [sb appendFormat:@"\n底栏: selected=%lu 标题=「%@」\n",
-         (unsigned long)tc.selectedIndex, tc.selectedViewController.tabBarItem.title ?: @""];
-        for (NSUInteger i = 0; i < tc.viewControllers.count; i++) {
-            [sb appendFormat:@"  [%lu] 「%@」 %@\n", (unsigned long)i,
-             tc.viewControllers[i].tabBarItem.title ?: @"",
-             THSXNameOf(tc.viewControllers[i])];
+    // ---------- 2. 运行时类名关键字命中 ----------
+    [sb appendString:@"\n---------- 2. 运行时类名（关键字命中，每条最多 22 个）----------\n"];
+    NSArray<NSString *> *all = THSXHQAllClasses();
+    [sb appendFormat:@"运行时类总数: %lu\n", (unsigned long)all.count];
+    NSArray<NSString *> *keywords = @[@"Review", @"Comment", @"DaPan", @"HUFunctions",
+                                      @"HUModule", @"HQModule", @"Module", @"DSL"];
+    for (NSString *kw in keywords) {
+        NSMutableArray<NSString *> *hits = [NSMutableArray array];
+        for (NSString *name in all) {
+            if (hits.count >= 22) break;
+            if (![name containsString:kw]) continue;
+            BOOL relevant = [name containsString:@"HQ"] || [name containsString:@"HU"] ||
+                            [name containsString:@"Market"] || [name containsString:@"DSL"];
+            if (!relevant) continue;
+            [hits addObject:THSXDisplayName(name)];
         }
+        [sb appendFormat:@"[%@] %lu: %@\n", kw, (unsigned long)hits.count,
+         hits.count ? [hits componentsJoinedByString:@", "] : @"无"];
     }
 
-    // 3. 目标类命中 + 祖先链
-    [sb appendString:@"\n---------- 2. 目标类命中 ----------\n"];
-    NSMutableArray<UIView *> *hits = [NSMutableArray array];
-    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:key];
-    NSInteger guard = 0;
-    while (stack.count && guard < 20000) {
-        guard++;
-        UIView *v = stack.lastObject;
-        [stack removeLastObject];
-        NSString *cls = NSStringFromClass([v class]);
-        if ([cls containsString:@"MarketReviewCard"] || [cls containsString:@"DaPanComment"] ||
-            [cls containsString:@"HUFunctions"] || [cls containsString:@"MarketReviewModel"]) {
-            [hits addObject:v];
-        }
-        [stack addObjectsFromArray:v.subviews];
-    }
-    if (hits.count == 0) {
-        [sb appendString:@"（一个都没找到 —— 说明这块不是常驻视图，或还没渲染出来）\n"];
-    }
-    for (UIView *v in hits) {
-        [sb appendFormat:@"%@ %@ hidden=%d alpha=%.2f window=%@\n",
-         NSStringFromClass([v class]), THSXHQFrame(v.frame), v.hidden ? 1 : 0, v.alpha,
-         v.window ? @"有" : @"无"];
-        THSXHQAppendAncestors(sb, v, 6);
-    }
+    // ---------- 3. 文本锚点 ----------
+    [sb appendString:@"\n---------- 3. 可见文字锚点（文字 → 类名 → 祖先链）----------\n"];
+    NSMutableDictionary<NSString *, NSNumber *> *seenTexts = [NSMutableDictionary dictionary];
+    NSInteger anchorBudget = 110;
+    THSXHQAppendAnchors(sb, root, 0, seenTexts, &anchorBudget);
+    if (anchorBudget <= 0) [sb appendString:@"（已达上限，只截了前 110 条）\n"];
 
-    // 4. 表格行（模块化行情页会走这里）
-    [sb appendString:@"\n---------- 3. 表格 ----------\n"];
-    NSInteger tableCount = 0;
-    THSXHQAppendTables(sb, key, 0, &tableCount);
-    if (tableCount == 0) [sb appendString:@"（没有 UITableView 可见）\n"];
+    // ---------- 4. 滚动容器 ----------
+    [sb appendString:@"\n---------- 4. 滚动容器 / 表格 / 集合 / H5 ----------\n"];
+    NSInteger scrollCount = 0;
+    THSXHQAppendScrolls(sb, root, 0, &scrollCount);
+    if (scrollCount == 0) [sb appendString:@"（扫描根下面没有 UIScrollView/UIScrollView 子类）\n"];
 
-    // 5. HXHQ / DSL 视图树
-    [sb appendString:@"\n---------- 4. HXHQ / DSL 视图（最多 150 条）----------\n"];
-    NSInteger budget = 150;
-    THSXHQAppendTree(sb, key, 0, &budget);
-    if (budget > 0) [sb appendString:@"（没有更多）\n"];
+    // ---------- 5. 视图树 ----------
+    [sb appendString:@"\n---------- 5. 视图树（最多 420 行）----------\n"];
+    NSInteger treeBudget = 420;
+    THSXHQAppendTree(sb, root, 0, &treeBudget);
+    if (treeBudget <= 0) [sb appendString:@"（已截断）\n"];
+
+    // ---------- 6. 类名直方图 ----------
+    [sb appendString:@"\n---------- 6. 视图类名直方图（Top 100）----------\n"];
+    NSMutableDictionary<NSString *, NSNumber *> *counts = [NSMutableDictionary dictionary];
+    THSXHQCountClasses(root, 0, counts);
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *name in counts) {
+        [lines addObject:[NSString stringWithFormat:@"%06ld %@", (long)[counts[name] integerValue], name]];
+    }
+    [lines sortUsingSelector:@selector(compare:)];
+    NSInteger shown = 0;
+    for (NSInteger i = (NSInteger)lines.count - 1; i >= 0 && shown < 100; i--, shown++) {
+        [sb appendFormat:@"  %@\n", lines[(NSUInteger)i]];
+    }
 
     return sb;
 }

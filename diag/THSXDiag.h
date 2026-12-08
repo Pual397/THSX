@@ -7,7 +7,7 @@
 #import <Foundation/Foundation.h>
 #import "THSXCore.h"
 
-#define THSX_VERSION @"1.7.0"
+#define THSX_VERSION @"1.8.0"
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级
