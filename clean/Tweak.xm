@@ -10,6 +10,7 @@
 #import "THSXTools.h"
 #import "THSXStockBar.h"
 #import "THSXHQ.h"
+#import "THSXWeb.h"
 
 #pragma mark - App 私有类声明（只为编译期类型）
 
@@ -182,13 +183,14 @@
 
 %ctor {
     @autoreleasepool {
-        NSLog(@"[THSX] clean 1.8.0 loaded");
+        NSLog(@"[THSX] clean 1.9.0 loaded");
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXTab startDefaultTabWatching];
             [THSXTools startWatching];
             [THSXStockBar startWatching];
             [THSXHQ startWatching];
+            [THSXWeb startWatching];
         });
     }
 }

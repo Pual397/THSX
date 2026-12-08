@@ -14,6 +14,7 @@
 
 #import "THSXHQ.h"
 #import "THSXCore.h"
+#import "THSXWeb.h"
 #import <objc/runtime.h>
 
 static dispatch_source_t gHQTimer = nil;
@@ -587,6 +588,15 @@ static void THSXHQCountClasses(UIView *view, NSInteger depth, NSMutableDictionar
     for (NSInteger i = (NSInteger)lines.count - 1; i >= 0 && shown < 100; i--, shown++) {
         [sb appendFormat:@"  %@\n", lines[(NSUInteger)i]];
     }
+
+    // ---------- 7. 原生「收盘点评」卡 ----------
+    [sb appendString:@"\n---------- 7. 原生卡（MarketEssentialsDSL）----------\n"];
+    [sb appendString:[THSXWeb nativeDump]];
+
+    // ---------- 8. H5 DOM ----------
+    [sb appendString:@"\n---------- 8. H5 DOM（JSON）----------\n"];
+    [sb appendString:[THSXWeb lastDOMDump]];
+    [sb appendString:@"\n"];
 
     return sb;
 }
