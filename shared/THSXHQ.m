@@ -421,8 +421,11 @@ static void THSXHQAppendScrolls(NSMutableString *sb, UIView *view, NSInteger dep
              cell.frame.origin.x, cell.frame.origin.y, cell.frame.size.width, cell.frame.size.height,
              texts.count ? [NSString stringWithFormat:@"文本=%@", [texts componentsJoinedByString:@"|"]] : @""];
             if (cells.count <= 6) {
+                UIView *box = cell;
+                if ([cell isKindOfClass:[UITableViewCell class]]) box = ((UITableViewCell *)cell).contentView;
+                else if ([cell isKindOfClass:[UICollectionViewCell class]]) box = ((UICollectionViewCell *)cell).contentView;
                 NSMutableArray<NSString *> *subs = [NSMutableArray array];
-                for (UIView *sub in cell.contentView.subviews) {
+                for (UIView *sub in box.subviews) {
                     if (subs.count >= 8) break;
                     [subs addObject:[NSString stringWithFormat:@"%@ %@", THSXNameOf(sub), THSXHQFrameStr(sub.frame)]];
                 }
