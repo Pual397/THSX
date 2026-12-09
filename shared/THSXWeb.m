@@ -20,6 +20,7 @@
 
 #import "THSXWeb.h"
 #import "THSXCore.h"
+#import "THSXHQ.h"
 #import <objc/runtime.h>
 
 static dispatch_source_t gWebTimer = nil;
@@ -245,6 +246,20 @@ static void THSXWriteDump(NSString *text) {
            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
 
+/// 把 H5 顶部给原生卡预留的占位（div#iosHead）改成指定 pt 高。
+/// 实测 1092 css px = 364pt（页面 viewport 宽 1290 = 430pt × 3），所以 pt→px 用 innerWidth/vwPt 换算。
+static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
+    if (pt <= 0 || vwPt <= 0) return nil;
+    return [NSString stringWithFormat:
+@"(function(){var h=document.getElementById('iosHead');if(!h){return 'nohead';}"
+ "var r=innerWidth/%.2f,px=Math.round(%.1f*r);"
+ "var cur=parseFloat(getComputedStyle(h).height)||0;"
+ "if(Math.abs(cur-px)<2){return 'head=ok';}"
+ "h.style.setProperty('height',px+'px','important');"
+ "window.__thsxHead=px;"
+ "return 'head '+Math.round(cur)+'->'+px;})()", vwPt, pt];
+}
+
 #pragma mark - 巡检
 
 + (void)tick {
@@ -257,6 +272,13 @@ static void THSXWriteDump(NSString *text) {
     NSString *install = THSXJSInstall(clean);
     UIView *primary = THSXPrimaryWebView(webviews);
 
+    // 原生卡区塌陷：点评卡摘掉后 header 仍按 364 留白，这里把原生 cell 和 H5 的 #iosHead 一起收到 243
+    NSString *headJS = nil;
+    CGFloat target = THSXHQCollapseHeader();
+    if (target > 0 && primary) {
+        headJS = THSXJSCollapseHead(target, primary.bounds.size.width);
+    }
+
     gTick++;
     BOOL wantDump = (gTick % 3 == 1);
 
@@ -268,6 +290,11 @@ static void THSXWriteDump(NSString *text) {
                 THSXLog(@"WEB 注入: %@", result);
             }
         });
+        if (headJS && wv == primary) {
+            THSXJSEval(wv, headJS, ^(id result, NSError *error) {
+                if (!error && result) THSXLog(@"WEB 占位: %@", result);
+            });
+        }
         if (wantDump && wv == primary) {
             THSXJSEval(wv, THSXJSDump(), ^(id result, NSError *error) {
                 if (!error && [result isKindOfClass:[NSString class]] && [result length] > 20) {

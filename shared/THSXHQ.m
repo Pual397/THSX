@@ -444,6 +444,98 @@ static void THSXHQInstallJSONHook(void) {
     THSXHQNote(@"已挂 +[NSJSONSerialization JSONObjectWithData:options:error:]（从 DSL JSON 剔除点评卡）");
 }
 
+#pragma mark - 头部塌陷：把点评卡留下的 113pt 空白从原生 header 里切掉
+//
+// 现场证据（hq-scan-20261209-150645）：
+//   H5 页面顶部有一个占位块 div#iosHead，高度 1092 css px = 364pt，正好等于原生 header cell 的高度；
+//   原生那串卡只画到 243pt（72+101+70），剩下的 121pt 是空的 —— 画面上的「空白」就是它。
+//   JSON 层剔除只能删卡片，删不掉这个 364 的高度（App 自己的 header 高度/meta 还在用它）。
+// 做法：把宿主 cell 及其同级包装 UIView 的高度切到「最后一张卡的下边缘」，同时把 #iosHead 改成同样的 pt，
+// 两边一起收，才不会出现「原生收了 H5 还留着」或反之。
+// 注意：只在定时巡检里改 frame（不在任何 layout 回调里改），避免 1.10.0 那种递归。
+
+static __weak UIView *gEssLive = nil;
+static CGFloat gHeaderCutH = 0;
+static NSInteger gCollapseRuns = 0;
+static CGFloat gHeaderOrigH = 0;
+
+static UIView *THSXHQFindEssentialsLive(UIView *root) {
+    if (!root) return nil;
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:root];
+    NSInteger guard = 0;
+    while (stack.count && guard < 30000) {
+        guard++;
+        UIView *v = stack.lastObject;
+        [stack removeLastObject];
+        if ([NSStringFromClass([v class]) hasSuffix:@"MarketEssentialsDSL"]) return v;
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return nil;
+}
+
+/// 返回塌陷后的 header 高度；<=0 表示这次没处理（不在行情页 / 没有点评卡 / 值不合理）
+CGFloat THSXHQCollapseHeader(void) {
+    if (![THSXHQ shouldClean:@"review"]) return 0;
+    UIView *key = THSXKeyWindow();
+    if (!key) return 0;
+
+    UIView *ess = gEssLive;
+    if (!ess || !ess.window) {
+        ess = THSXHQFindEssentialsLive(key);
+        gEssLive = ess;
+    }
+    if (!ess) return 0;
+
+    UIView *flex = ess.superview;
+    if (!flex || [NSStringFromClass([flex class]) rangeOfString:@"Flex"].location == NSNotFound) return 0;
+
+    UIView *cell = nil, *cur = flex;
+    NSInteger up = 0;
+    while (cur && up < 12) {
+        if ([cur isKindOfClass:[UITableViewCell class]] || [cur isKindOfClass:[UICollectionViewCell class]]) {
+            cell = cur;
+            break;
+        }
+        cur = cur.superview;
+        up++;
+    }
+    if (!cell) return 0;
+
+    // 最后一张卡的下边缘（点评卡所在 Flex 的顶边）= 该保留的高度
+    CGRect r = [cell convertRect:flex.bounds fromView:flex];
+    CGFloat target = CGRectGetMinY(r);
+    if (target < 80 || target > 600) return 0;
+    if (gHeaderOrigH <= 0) gHeaderOrigH = cell.frame.size.height;
+
+    gCollapseRuns++;
+    if (!flex.hidden) flex.hidden = YES;
+
+    if (fabs(cell.frame.size.height - target) > 1.0) {
+        cell.clipsToBounds = YES;
+        cell.contentView.clipsToBounds = YES;
+        CGRect f = cell.frame;
+        f.size.height = target;
+        cell.frame = f;
+    }
+    // 同高度的外层包装 UIView 一起收（否则那层仍然 364，挡住下面 H5 的点击）
+    UIView *p = cell.superview;
+    NSInteger pn = 0;
+    while (p && pn < 3) {
+        if ([p isKindOfClass:[UIScrollView class]] || [p isKindOfClass:[UITableView class]]) break;
+        CGFloat ph = p.frame.size.height;
+        if (fabs(ph - gHeaderOrigH) > 1.0) break;
+        if (ph > target + 1.0) {
+            CGRect pf = p.frame;
+            pf.size.height = target;
+            p.frame = pf;
+        }
+        p = p.superview;
+        pn++;
+    }
+    gHeaderCutH = target;
+    return target;
+}
+
 #pragma mark - 安装 / 巡检
 
 + (void)installHooks {
@@ -1013,6 +1105,32 @@ static NSString *THSXTryKVC(id obj, NSArray<NSString *> *keys) {
          flexCls ? NSStringFromClass(flexCls) : @"nil",
          flexCls && class_getInstanceMethod(flexCls, @selector(setFrame:)) ? @"是" : @"否"];
     }
+
+    [sb appendString:@"\n--- 7c. 头部塌陷（点评卡留白） ---\n"];
+    [sb appendFormat:@"review 清理: %@   塌陷执行 %ld 次   原始 header: %.0f   目标: %.0f\n",
+     [self shouldClean:@"review"] ? @"开" : @"关", (long)gCollapseRuns,
+     gHeaderOrigH, gHeaderCutH];
+    UIView *live = gEssLive;
+    if (live && live.superview) {
+        CGFloat flexY = live.superview.frame.origin.y;
+        UIView *pc = live.superview;
+        NSInteger u = 0;
+        while (pc && u < 12) {
+            if ([pc isKindOfClass:[UITableViewCell class]] || [pc isKindOfClass:[UICollectionViewCell class]]) break;
+            pc = pc.superview;
+            u++;
+        }
+        [sb appendFormat:@"Flex.y=%.0f   当前 header cell 高=%.0f   %@\n",
+         flexY, pc ? pc.frame.size.height : -1,
+         (pc && fabs(pc.frame.size.height - flexY) < 1.5) ? @"已对齐" : @"未对齐"];
+        if (pc && pc.superview) {
+            [sb appendFormat:@"   cell 外层: %@ %.0f 高\n",
+             THSXNameOf(pc.superview), pc.superview.frame.size.height];
+        }
+    } else {
+        [sb appendString:@"（没找到活的点评卡，塌陷未介入）\n"];
+    }
+    [sb appendString:@"H5 侧: div#iosHead 由 tick 每 2s 校正为「目标 × (innerWidth/vwPt)」px\n"];
 
     return sb;
 }

@@ -22,6 +22,10 @@
 /// 安装 hook + 巡检（可重复调用，内部只装一次）
 + (void)startWatching;
 
+/// 把点评卡留下的空白从原生 header 上切掉（同时要配合 THSXWeb 把 H5 的 #iosHead 改成同样高度）
+/// 返回塌陷后的 header 高度（pt）；<=0 表示这次没处理
+CGFloat THSXHQCollapseHeader(void);
+
 #if THSX_DIAG
 /// 诊断包专用：把当前行情页的结构（命中类、祖先链、表格行、HXHQ/DSL 视图）导成文本
 + (NSString *)scanReport;
