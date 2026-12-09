@@ -10,12 +10,19 @@
 //  做法：
 //    - 不 import WebKit、不链 WebKit：运行时从已加载的 WKWebView 上取
 //      evaluateJavaScript:completionHandler: 的 IMP 直接调，避免额外的框架依赖。
-//    - 注入的 JS 幂等（window.__thsxH2 标记），每 2s 补一次；页面重载后自动重装。
+//    - 注入的 JS 幂等（window.__thsxH2 标记）且页内自带 setInterval(apply,1500) 自愈，
+//      所以原生只需要在「页面变了」的时候重装一次 —— 见下面的稳态早退。
 //    - 找宫格的方式是「文字锚点 + 最低公共祖先」：命中 ≥3 个已知栏目文字才动手，
 //      再往上最多爬 4 层（限宽 ≤1.15 倍、限高 <500），因此不会误伤整页。
 //    - 删除用 display:none !important + 1.5s 重试，前端重渲染后仍然生效。
 //    - 另外负责把页面顶部的原生卡占位 div#iosHead 收到实际高度（配合 THSXHQCollapseHeader）：
 //      实测 #iosHead 1092 css px = 364pt，正好等于原生 header；卡只画到 243pt，差额就是那块空白。
+//
+//  稳态早退（1.14.0）：
+//    原生轮询仍然每 2s 跑一次（原生检查是微秒级，不能省 —— 否则 App 改回 cell 高度就没人管），
+//    但「跨进程注入 JS」只在页面真的变了时候发：主 webview 换了 / webview 数量变了 / 目标高度变了 /
+//    原生这轮动过视图 / 上次注入失败。稳态下每 3 轮（≈6s）发一条极轻的心跳，
+//    校验 window.__thsxH2 是否还在、#iosHead 高度是否被页面抢回去，异常就下一轮恢复全量。
 //
 //  安全边界：只改 DOM 样式，不删节点、不劫持请求、不改 App 数据结构。
 //
@@ -271,20 +278,96 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
 
 #pragma mark - 巡检
 
+// 稳态早退：页面自己已经用 setInterval 维持宫格清理，原生轮询的唯一价值是「页面重载后重新装上」。
+// 所以只要页面没变化（同一个 webview、目标高度没变、原生这轮没改过视图），就一次跨进程调用都不发，
+// 每 3 轮（≈6s）才发一条极轻的心跳做校验；心跳发现标记丢了/高度被重置，下一轮立刻恢复全量注入。
+static __weak UIView *gSteadyWV = nil;
+static CGFloat gSteadyPt = 0;
+static NSUInteger gSteadyCount = 0;
+static BOOL gSteadyClean = NO;
+static NSInteger gIdleRuns = 0;
+static BOOL gForceFull = YES;
+
+// 计数（诊断看是否真的省下来了）
+static NSInteger gFullRuns = 0;
+static NSInteger gBeats = 0;
+static NSInteger gSkips = 0;
+
+/// 心跳：确认页面内的注入标记还在、#iosHead 还是我们要的高度；被页面改回去就顺手改回来。
+/// 返回 'ok…' = 一切正常；其它值 = 需要恢复全量注入。
+static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
+    if (pt <= 0 || vwPt <= 0) return nil;
+    return [NSString stringWithFormat:
+@"(function(){"
+ "if(!window.__thsxH2){return 'reload';}"
+ "var h=document.getElementById('iosHead');if(!h){return 'nohead';}"
+ "var r=innerWidth/%.2f,px=Math.round(%.1f*r);"
+ "var cur=parseFloat(getComputedStyle(h).height)||0;"
+ "if(Math.abs(cur-px)>=2){h.style.setProperty('height',px+'px','important');"
+ "window.__thsxHead=px;return 'fix';}"
+ "return 'ok';})()", vwPt, pt];
+}
+
++ (void)resetSteady {
+    gSteadyWV = nil;
+    gSteadyPt = 0;
+    gSteadyCount = 0;
+    gSteadyClean = NO;
+    gIdleRuns = 0;
+    gForceFull = YES;
+}
+
 + (void)tick {
     UIWindow *key = THSXKeyWindow();
-    if (!key) return;
+    if (!key) { [self resetSteady]; return; }
     NSArray<UIView *> *webviews = THSXFindWebViews(key);
-    if (webviews.count == 0) return;
+    if (webviews.count == 0) { [self resetSteady]; return; }
+
+    UIView *primary = THSXPrimaryWebView(webviews);
+    BOOL changed = NO;
+    CGFloat target = THSXHQCollapseHeaderEx(&changed);
 
     // 宫格：h5-clean.txt 的 grid 为主；hq-clean.txt 里旧的 functions 仍兼容
     BOOL clean = [self shouldClean:@"grid"] || [THSXHQ shouldClean:@"functions"];
+
+    BOOL steady = (primary != nil && primary == gSteadyWV &&
+                   webviews.count == gSteadyCount &&
+                   clean == gSteadyClean &&
+                   target > 0 && fabs(target - gSteadyPt) < 0.5 &&
+                   !changed && !gForceFull);
+
+    if (steady) {
+        gIdleRuns++;
+        if (gIdleRuns % 3 != 0) { gSkips++; return; }   // 静默轮：不发任何 JS
+        NSString *beat = THSXJSHeartbeat(target, primary.bounds.size.width);
+        if (!beat) return;
+        gBeats++;
+        THSXJSEval(primary, beat, ^(id result, NSError *error) {
+            BOOL ok = !error && [result isKindOfClass:[NSString class]] && [result hasPrefix:@"ok"];
+            if (!ok) {
+                gForceFull = YES;
+                THSXLog(@"WEB 心跳异常(%@) → 恢复全量注入",
+                        result ?: error.localizedDescription);
+            }
+        });
+#if THSX_DIAG
+        // 诊断版：心跳轮顺便抓一份 DOM，保持诊断行为不变
+        THSXJSEval(primary, THSXJSDump(), ^(id result, NSError *error) {
+            if (!error && [result isKindOfClass:[NSString class]] && [result length] > 20) {
+                gLastDOM = result;
+                THSXWriteDump(result);
+            }
+        });
+#endif
+        return;
+    }
+
+    // ---------- 非稳态：全量注入 ----------
     NSString *install = THSXJSInstall(clean);
-    UIView *primary = THSXPrimaryWebView(webviews);
+    gFullRuns++;
 
     // 原生卡区塌陷：点评卡摘掉后 header 仍按 364 留白，这里把原生 cell 和 H5 的 #iosHead 一起收到 243
     NSString *headJS = nil;
-    CGFloat target = THSXHQCollapseHeader();
     if (target > 0 && primary) {
         headJS = THSXJSCollapseHead(target, primary.bounds.size.width);
     }
@@ -295,9 +378,19 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
     BOOL wantDump = (gTick % 3 == 1);
 #endif
 
+    gSteadyWV = primary;
+    gSteadyPt = target;
+    gSteadyCount = webviews.count;
+    gSteadyClean = clean;
+    gIdleRuns = 0;
+    gForceFull = NO;
+
     for (UIView *wv in webviews) {
         THSXJSEval(wv, install, ^(id result, NSError *error) {
             if (error) {
+                // 只有主 webview 失败才重来。页面里常有几个 about:blank 之类的空壳，
+                // 对它们注入永远报错，若也置 gForceFull 就永远进不了稳态。
+                if (wv == primary) gForceFull = YES;
                 THSXLog(@"WEB 注入失败: %@", error.localizedDescription);
             } else if (result) {
                 THSXLog(@"WEB 注入: %@", result);
@@ -305,7 +398,8 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
         });
         if (headJS && wv == primary) {
             THSXJSEval(wv, headJS, ^(id result, NSError *error) {
-                if (!error && result) THSXLog(@"WEB 占位: %@", result);
+                if (error) gForceFull = YES;
+                else if (result) THSXLog(@"WEB 占位: %@", result);
             });
         }
 #if THSX_DIAG
@@ -340,6 +434,16 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
 }
 
 #if THSX_DIAG
+
++ (NSString *)idleDump {
+    BOOL steady = (gSteadyWV != nil && !gForceFull);
+    return [NSString stringWithFormat:
+            @"稳态=%@（%@）  全量注入 %ld 次 / 心跳 %ld 次 / 静默 %ld 轮  连续稳态 %ld 轮\n"
+            @"说明：稳态下每 2s 只做原生检查、不发 JS；每 3 轮(≈6s)一次心跳校验。\n",
+            steady ? @"是" : @"否",
+            gForceFull ? @"强制重装待命" : (gSteadyWV ? @"同一页面且已对齐" : @"还没装过 / 换了页面"),
+            (long)gFullRuns, (long)gBeats, (long)gSkips, (long)gIdleRuns];
+}
 
 + (NSString *)lastDOMDump {
     return gLastDOM.length ? gLastDOM : @"（还没抓到：请待在行情页 6 秒以上，或页面还没加载完）";

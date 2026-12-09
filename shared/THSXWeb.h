@@ -26,6 +26,8 @@
 #if THSX_DIAG
 /// 最近一次抓到的 DOM 结构（JSON 文本，给「行情扫描」用）
 + (NSString *)lastDOMDump;
+/// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）
++ (NSString *)idleDump;
 /// 原生「收盘点评」卡（HXHQMarketEssentials.MarketEssentialsDSL）的类/方法/宿主信息
 + (NSString *)nativeDump;
 #endif

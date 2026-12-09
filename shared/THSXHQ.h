@@ -26,6 +26,9 @@
 /// 返回塌陷后的 header 高度（pt）；<=0 表示这次没处理
 CGFloat THSXHQCollapseHeader(void);
 
+/// 同上，但通过 didChange 告知「本轮是否真的改过视图」——H5 侧据此判断能否跳过注入（稳态早退）
+CGFloat THSXHQCollapseHeaderEx(BOOL *didChange);
+
 #if THSX_DIAG
 /// 诊断包专用：把当前行情页的结构（命中类、祖先链、表格行、HXHQ/DSL 视图）导成文本
 + (NSString *)scanReport;

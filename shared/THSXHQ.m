@@ -122,9 +122,11 @@ static UIView *THSXHQFindEssentialsLive(UIView *root) {
 }
 
 /// 返回塌陷后的 header 高度；<=0 表示这次没处理（不在行情页 / 没有点评卡 / 值不合理）
-CGFloat THSXHQCollapseHeader(void) {
+/// didChange 非空时返回「本轮是否真的动过视图」（用于 H5 侧的稳态早退）
+CGFloat THSXHQCollapseHeaderEx(BOOL *didChange) {
+    if (didChange) *didChange = NO;
     if (![THSXHQ shouldClean:@"review"]) return 0;
-    UIView *key = THSXKeyWindow();
+    UIWindow *key = THSXKeyWindow();
     if (!key) return 0;
 
     UIView *ess = gEssLive;
@@ -156,7 +158,8 @@ CGFloat THSXHQCollapseHeader(void) {
     if (gHeaderOrigH <= 0) gHeaderOrigH = cell.frame.size.height;
 
     gCollapseRuns++;
-    if (!flex.hidden) flex.hidden = YES;
+    BOOL touched = NO;
+    if (!flex.hidden) { flex.hidden = YES; touched = YES; }
 
     if (fabs(cell.frame.size.height - target) > 1.0) {
         cell.clipsToBounds = YES;
@@ -168,6 +171,7 @@ CGFloat THSXHQCollapseHeader(void) {
         CGRect f = cell.frame;
         f.size.height = target;
         cell.frame = f;
+        touched = YES;
     }
     // 同高度的外层包装 UIView 一起收（否则那层仍然 364，挡住下面 H5 的点击）
     UIView *p = cell.superview;
@@ -180,12 +184,18 @@ CGFloat THSXHQCollapseHeader(void) {
             CGRect pf = p.frame;
             pf.size.height = target;
             p.frame = pf;
+            touched = YES;
         }
         p = p.superview;
         pn++;
     }
     gHeaderCutH = target;
+    if (didChange) *didChange = touched;
     return target;
+}
+
+CGFloat THSXHQCollapseHeader(void) {
+    return THSXHQCollapseHeaderEx(NULL);
 }
 
 #pragma mark - 巡检
@@ -564,7 +574,11 @@ static void THSXHQCountClasses(UIView *view, NSInteger depth, NSMutableDictionar
     } else {
         [sb appendString:@"（没找到活的点评卡，塌陷未介入）\n"];
     }
-    [sb appendString:@"H5: div#iosHead 由 THSXWeb 每 2s 校正为 目标 × (innerWidth / webView 宽度) px\n"];
+    [sb appendString:@"H5: div#iosHead 由 THSXWeb 校正为 目标 × (innerWidth / webView 宽度) px（页面变化时全量注入，稳态下每 6s 心跳校验，见 7d）\n"];
+
+    // ---------- 7d. 稳态早退状态 ----------
+    [sb appendString:@"\n--- 7d. 巡检省电（稳态早退）---\n"];
+    [sb appendString:[THSXWeb idleDump]];
 
     // ---------- 8. H5 DOM ----------
     [sb appendString:@"\n---------- 8. H5 DOM（JSON）----------\n"];
