@@ -280,6 +280,7 @@ static void THSXWriteDump(NSString *text) {
 }
 
 + (void)startWatching {
+    if (THSXDisabled()) return;
     if (gWebTimer) return;
     gWebTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (!gWebTimer) return;

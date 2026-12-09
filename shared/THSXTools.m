@@ -352,6 +352,7 @@ static UIColor *THSXSheetDimColor(void) {
 @implementation THSXTools
 
 + (void)startWatching {
+    if (THSXDisabled()) return;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{

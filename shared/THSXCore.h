@@ -14,6 +14,9 @@ FOUNDATION_EXPORT NSArray<UIWindow *> *THSXAppWindows(void);
 
 FOUNDATION_EXPORT UIViewController *THSXFindTabController(UIViewController *vc, NSInteger depth);
 
+/// 全局急停：Documents/THSX/disable 存在时，所有模块一律不装 hook（装坏了用它救砖，不用卸载）
+FOUNDATION_EXPORT BOOL THSXDisabled(void);
+
 #ifndef THSXLog
 #define THSXLog(fmt, ...) NSLog(@"[THSX] " fmt, ##__VA_ARGS__)
 #endif

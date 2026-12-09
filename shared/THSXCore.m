@@ -83,3 +83,15 @@ UIViewController *THSXFindTabController(UIViewController *vc, NSInteger depth) {
     }
     return nil;
 }
+
+BOOL THSXDisabled(void) {
+    static NSInteger cached = -1;
+    static NSTimeInterval at = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (cached >= 0 && now - at < 1.0) return cached == 1;
+    at = now;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *path = doc ? [doc stringByAppendingPathComponent:@"THSX/disable"] : nil;
+    cached = (path && [[NSFileManager defaultManager] fileExistsAtPath:path]) ? 1 : 0;
+    return cached == 1;
+}

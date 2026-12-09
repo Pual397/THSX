@@ -420,6 +420,7 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 }
 
 + (void)startWatching {
+    if (THSXDisabled()) return;
     [self startDefaultTabWatching];
 }
 

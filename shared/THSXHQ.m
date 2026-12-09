@@ -132,6 +132,19 @@ static void THSXHQResetTokenCache(void) {
 
 #pragma mark - hook 小工具
 
+/// 这个方法是否是 cls **自己**实现的？如果只是从父类继承来，Method 指针会与父类的完全相同。
+/// 教训（1.10.0 崩机）：给 Swift 类挂它没重写的 -layoutSubviews 时，class_getInstanceMethod 拿到的是
+/// UIView 的那个 Method，method_setImplementation 等于**全局替换了 UIView 的 layoutSubviews** ——
+/// 全 App 每个视图都进钩子，钩子里又改 frame，布局无限递归 → 一启动就崩。
+static BOOL THSXMethodIsOwn(Class cls, SEL sel) {
+    if (!cls) return NO;
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) return NO;
+    Class super = class_getSuperclass(cls);
+    Method sm = super ? class_getInstanceMethod(super, sel) : NULL;
+    return m != sm;
+}
+
 static void THSXHQSwap(Class cls, NSString *selName, IMP newImp, IMP *outOrig) {
     if (!cls) return;
     SEL sel = NSSelectorFromString(selName);
@@ -141,8 +154,37 @@ static void THSXHQSwap(Class cls, NSString *selName, IMP newImp, IMP *outOrig) {
         THSXHQNote([NSString stringWithFormat:@"  缺少方法 %@ -%@", NSStringFromClass(cls), selName]);
         return;
     }
+    if (!THSXMethodIsOwn(cls, sel)) {
+        // 继承来的方法绝不 replace，否则会污染父类（尤其 UIView）——直接放弃这个 hook
+        THSXLog(@"HQ 放弃（方法继承自父类，替换会污染全局）%@ -%@", NSStringFromClass(cls), selName);
+        THSXHQNote([NSString stringWithFormat:@"  跳过 %@ -%@（继承自父类）",
+                    NSStringFromClass(cls), selName]);
+        return;
+    }
     if (outOrig) *outOrig = method_getImplementation(m);
     method_setImplementation(m, newImp);
+}
+
+/// 只给 cls 加一层覆写（父类不受影响）；cls 自己已有实现时退化为普通 swap
+static BOOL THSXHQAddOverride(Class cls, NSString *selName, IMP newImp, IMP *outOrig) {
+    if (!cls) return NO;
+    SEL sel = NSSelectorFromString(selName);
+    Method m = class_getInstanceMethod(cls, sel);
+    if (!m) {
+        THSXHQNote([NSString stringWithFormat:@"  缺少方法 %@ -%@", NSStringFromClass(cls), selName]);
+        return NO;
+    }
+    if (THSXMethodIsOwn(cls, sel)) {
+        if (outOrig) *outOrig = method_getImplementation(m);
+        method_setImplementation(m, newImp);
+        return YES;
+    }
+    IMP inherited = class_getMethodImplementation(cls, sel);   // 父类的真实实现
+    if (class_addMethod(cls, sel, newImp, method_getTypeEncoding(m))) {
+        if (outOrig) *outOrig = inherited;
+        return YES;
+    }
+    return NO;
 }
 
 static void THSXHideIfNeeded(UIView *view) {
@@ -259,16 +301,10 @@ static void HK_EssentialsLayout(id self, SEL _cmd) {
     gEssentialsLayoutCalls++;
     if (![THSXHQ shouldClean:@"review"]) return;
     UIView *v = (UIView *)self;
+    // 双保险：万一钩子被挂到别处，也不能碰别人的视图
+    if (![NSStringFromClass([v class]) hasSuffix:@"MarketEssentialsDSL"]) return;
+    // 只隐藏，绝不在这里改 frame —— layoutSubviews 里改 frame 会触发下一轮布局
     if (!v.hidden) v.hidden = YES;
-    if (v.frame.size.height > 0.5) {
-        CGRect f = v.frame;
-        f.size.height = 0.0;
-        v.frame = f;
-        if (!gEssentialsZeroLogged) {
-            gEssentialsZeroLogged = YES;
-            THSXHQNote(@"点评卡自身高度已压 0（父 Flex 高度若不变，说明高度写死在 DSL JSON 里）");
-        }
-    }
 }
 
 #pragma mark - DSL 数据层：把 Essentials 节点从下发的 JSON 里剔掉（唯一能真正塌陷布局的办法）
@@ -360,6 +396,7 @@ static id (*gOrigJSONParse)(id, SEL, NSData *, NSUInteger, NSError **);
 static id HK_JSONParse(id self, SEL _cmd, NSData *data, NSUInteger opt, NSError **err) {
     id obj = gOrigJSONParse ? gOrigJSONParse(self, _cmd, data, opt, err) : nil;
     if (!obj) return obj;
+    if (gJSONStripCount > 20) return obj;          // 防御：万一某个高频 JSON 反复命中，不要让重建拖慢 App
     if (![THSXHQ shouldClean:@"review"]) return obj;
     if (data.length < 32 || data.length > 8 * 1024 * 1024) return obj;
 
@@ -440,7 +477,10 @@ static void THSXHQInstallJSONHook(void) {
             THSXHQSwap(essentials, @"sizeThatFits:", (IMP)HK_EssentialsSize, (IMP *)&gOrigEssentialsSize);
             if (!gEssentialsLayoutHooked) {
                 gEssentialsLayoutHooked = YES;
-                THSXHQSwap(essentials, @"layoutSubviews", (IMP)HK_EssentialsLayout, (IMP *)&gOrigEssentialsLayout);
+                if (!THSXHQAddOverride(essentials, @"layoutSubviews",
+                                       (IMP)HK_EssentialsLayout, (IMP *)&gOrigEssentialsLayout)) {
+                    THSXHQNote(@"点评卡 -layoutSubviews 无法安全覆写，已放弃（只靠 JSON 数据层）");
+                }
             }
             THSXHQNote([NSString stringWithFormat:@"已挂 %@ -sizeThatFits: / -layoutSubviews",
                         NSStringFromClass(essentials)]);
@@ -470,6 +510,7 @@ static void THSXHQInstallJSONHook(void) {
 }
 
 + (void)sweep {
+    if (THSXDisabled()) return;
     if (!gEssentialsHooked) [self installHooks];
     if (![self anyCleanEnabled]) return;
     UIWindow *key = THSXKeyWindow();
@@ -478,6 +519,10 @@ static void THSXHQInstallJSONHook(void) {
 }
 
 + (void)startWatching {
+    if (THSXDisabled()) {
+        THSXLog(@"检测到 Documents/THSX/disable，全部 hook 不装");
+        return;
+    }
     [self installHooks];
     if (gHQTimer) return;
 
