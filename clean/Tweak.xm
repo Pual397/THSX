@@ -183,7 +183,7 @@
 
 %ctor {
     @autoreleasepool {
-        NSLog(@"[THSX] clean 1.10.1 loaded");
+        NSLog(@"[THSX] clean %@ loaded (build %s)", THSX_VERSION, THSX_BUILD_STAMP);
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             [THSXTab startDefaultTabWatching];

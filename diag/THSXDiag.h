@@ -7,7 +7,7 @@
 #import <Foundation/Foundation.h>
 #import "THSXCore.h"
 
-#define THSX_VERSION @"1.10.1"
+// 版本号与编译时间戳统一在 THSXCore.h（THSX_VERSION / THSX_BUILD_STAMP）
 
 typedef NS_ENUM(NSInteger, THSXScope) {
     THSXScopeFull = 0,      // 全量：窗口 + VC 链 + 底栏 + 完整视图层级

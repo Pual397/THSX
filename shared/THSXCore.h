@@ -20,3 +20,10 @@ FOUNDATION_EXPORT BOOL THSXDisabled(void);
 #ifndef THSXLog
 #define THSXLog(fmt, ...) NSLog(@"[THSX] " fmt, ##__VA_ARGS__)
 #endif
+
+/// 版本号：改 control 的 Version 时一起改这里（只用于日志/导出报告，不影响安装）
+#ifndef THSX_VERSION
+#define THSX_VERSION @"1.15.0"
+#endif
+/// 编译时间戳，自动生成 —— 日志里有它就能对应到具体某次 CI 构建
+#define THSX_BUILD_STAMP (__DATE__ " " __TIME__)

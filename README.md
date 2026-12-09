@@ -15,7 +15,7 @@
 - 白名单默认 `行情 / 自选 / 交易`，可用 `Documents/THSX/keep-tabs.txt` 覆盖（每行一个标题）。
 - 不裁 `viewControllers`（会打乱 App 内部下标，交易页曾因此崩溃），只隐藏格子。
 - 底栏全透明；越界 `setSelectedIndex:` 一律忽略，避免跳转崩白屏。
-- **长按底栏 0.4s** 弹出自带工具宫格浮窗（用 App 自己的 `HXHomePageGridViewController`，点图标走原生跳转）。
+- **长按「行情」格 0.4s** 弹出自带工具宫格浮窗（用 App 自己的 `HXHomePageGridViewController`，点图标走原生跳转）；长按「自选」格直接进持仓股。
 
 **股票详情页**
 - 底栏隐藏「社区」并三等分；另有 `Documents/THSX/` 下若干开关（见交接文档第 6 节）。

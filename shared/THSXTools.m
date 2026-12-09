@@ -80,7 +80,9 @@ static void THSXLoadLocalProfile(void) {
 }
 
 static void THSXWarmUpHomeData(void) {
-    if (gWarmHomeVC) return;
+    static BOOL warmed = NO;
+    if (warmed) return;
+    warmed = YES;
 
     THSXLoadLocalProfile();
 
@@ -111,6 +113,18 @@ static void THSXWarmUpHomeData(void) {
     if ([vc respondsToSelector:@selector(viewWillAppear:)]) [vc viewWillAppear:NO];
     if ([vc respondsToSelector:@selector(viewDidAppear:)]) [vc viewDidAppear:NO];
     gWarmHomeVC = vc;
+
+    // 预热只是为了让 App 自己的加载器跑一遍（viewDidLoad/viewWillAppear 里发请求），
+    // 数据落到 HXFeedAppCloudCacheManager 后这个 VC 就没用了。持有它等于让它整棵视图树常驻内存，
+    // 所以 60s 后释放（留足余量给首屏那几个请求）。
+    __weak UIViewController *weakVC = vc;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (gWarmHomeVC == weakVC) {
+            gWarmHomeVC = nil;
+            THSXLog(@"预热首页 VC 已释放");
+        }
+    });
 
     id mgr = THSXCacheManager();
     id arr = [mgr valueForKey:@"myAppArr"];

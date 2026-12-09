@@ -433,8 +433,7 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     THSXLog(@"WEB 巡检启动（H5 清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
 }
 
-#if THSX_DIAG
-
+// 状态摘要：功能包也能用（出问题时靠它取证，不用换装诊断包）
 + (NSString *)idleDump {
     BOOL steady = (gSteadyWV != nil && !gForceFull);
     return [NSString stringWithFormat:
@@ -444,6 +443,8 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
             gForceFull ? @"强制重装待命" : (gSteadyWV ? @"同一页面且已对齐" : @"还没装过 / 换了页面"),
             (long)gFullRuns, (long)gBeats, (long)gSkips, (long)gIdleRuns];
 }
+
+#if THSX_DIAG
 
 + (NSString *)lastDOMDump {
     return gLastDOM.length ? gLastDOM : @"（还没抓到：请待在行情页 6 秒以上，或页面还没加载完）";

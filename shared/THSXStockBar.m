@@ -115,8 +115,22 @@ static void THSXRowLayoutHook(id self, SEL _cmd) {
 
 #pragma mark - 入口
 
+/// 上次找到的底栏行现在是否仍是最上层可见的那一条。
+/// 用 hitTest 而不是只判 window：详情页 A 被 B 压住时 A 的视图还在 window 里，
+/// 仅判 window 会导致 B 的底栏永远不被处理。
+static BOOL THSXBarIsOnTop(UIWindow *key) {
+    UIView *row = gRow;
+    if (!row || !gCommunityCell || row.window != key) return NO;
+    CGPoint c = [row convertPoint:CGPointMake(CGRectGetMidX(row.bounds),
+                                             CGRectGetMidY(row.bounds))
+                          toView:key];
+    UIView *hit = [key hitTest:c withEvent:nil];
+    return hit && [hit isDescendantOfView:row];
+}
+
 + (void)applyLayout {
-    if (gRow && gCommunityCell) {
+    UIWindow *key = THSXKeyWindow();
+    if (THSXBarIsOnTop(key)) {
         [self relayoutRow:gRow communityCell:gCommunityCell];
         return;
     }
@@ -126,6 +140,13 @@ static void THSXRowLayoutHook(id self, SEL _cmd) {
 + (void)ensureBar {
     UIWindow *key = THSXKeyWindow();
     if (!key) return;
+
+    // 上一轮找到的底栏行还活着（且仍是最上层）就别再全树找「社区」按钮 ——
+    // 原来 1s 一次的全窗口遍历完全没必要；页面切换由 viewDidAppear / viewDidLayoutSubviews 的 hook 触发。
+    if (THSXBarIsOnTop(key)) {
+        [self relayoutRow:gRow communityCell:gCommunityCell];
+        return;
+    }
 
     UIButton *community = THSXFindButtonWithTitle(key, @"社区", 0);
     if (!community) return;
