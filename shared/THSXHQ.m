@@ -512,7 +512,11 @@ CGFloat THSXHQCollapseHeader(void) {
 
     if (fabs(cell.frame.size.height - target) > 1.0) {
         cell.clipsToBounds = YES;
-        cell.contentView.clipsToBounds = YES;
+        if ([cell isKindOfClass:[UITableViewCell class]]) {
+            ((UITableViewCell *)cell).contentView.clipsToBounds = YES;
+        } else if ([cell isKindOfClass:[UICollectionViewCell class]]) {
+            ((UICollectionViewCell *)cell).contentView.clipsToBounds = YES;
+        }
         CGRect f = cell.frame;
         f.size.height = target;
         cell.frame = f;
