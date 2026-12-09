@@ -374,6 +374,21 @@ static id THSXStripWalk(id obj, NSInteger *removed, NSMutableString *ev, NSStrin
         if (*removed != before && ev.length < 2600) {
             [ev appendFormat:@"  父节点(路径 %@): %.700@\n", path ?: @"?", out];
         }
+        // 关键：子节点摘掉后，外层 flex 容器还留着 style.height(=97+4+12=113)/padding，
+        // 页面会留一块 113pt 的空白。空 flex 没有任何内容，整节点丢弃即可彻底塌陷。
+        if (*removed != before) {
+            id ch = out[@"children"];
+            id tp = out[@"type"];
+            if ([ch isKindOfClass:[NSArray class]] && [(NSArray *)ch count] == 0 &&
+                [tp isKindOfClass:[NSString class]] && [(NSString *)tp isEqualToString:@"flex"]) {
+                if (ev.length < 3200) {
+                    [ev appendFormat:@"  塌陷空 flex: %@ 原 style=%@ 原 props=%@\n",
+                     path ?: @"?", out[@"style"], out[@"props"]];
+                }
+                (*removed)++;
+                return nil;
+            }
+        }
         return out;
     }
     return obj;
