@@ -1,0 +1,69 @@
+# 更新日志
+
+只记**用户可见**的变化和踩过的坑。实现细节见 `docs/THSX-项目交接.md`。
+
+---
+
+## v1.13.1-clean
+
+- 功能版不再每 6 秒抓一次 H5 DOM 快照写盘（`Documents/THSX/hq-dom.txt`）。这是诊断期的取证代码，之前没有用编译开关隔离，功能版也在跑全树遍历 + 文件写入。现在只有诊断版编译这段。
+- 行为与外观无变化，纯减少后台开销。
+
+## v1.13.0-clean
+
+**行情页瘦身完成后的清理版（代码基线）**
+
+- 删掉全部被实测证伪的代码：旧点评卡 `HXHQMarketReviewCard` 的 8 个 hook、功能宫格 `HXHQHUFunctions*` 的 hook、`MarketEssentialsDSL` 的 `-sizeThatFits:` 压 0 与 `-layoutSubviews`、`NSJSONSerialization` 拦截与空 flex 塌陷、以及只为它们服务的 hook 工具函数和 `dsl_node`/`ivar` 取证。
+- `THSXHQ` 变成**纯巡检**：不 hook App 任何方法，只做三件事 —— 隐藏点评卡视图、把 header 收到 243pt、让 `THSXWeb` 把 `#iosHead` 改成 729px。
+- 配置归位：`hq-clean.txt` 只认 `review`；宫格开关归 `h5-clean.txt` 的 `grid`（老配置里的 `functions` 仍兼容）。
+- 体积：clean 46.7KB → 41.6KB，diag 104.6KB → 96.1KB；`THSXHQ.m` 1144 → 579 行。
+
+## v1.12.0-clean
+
+**行情页「卡片没了但留一截空白」的最终解**
+
+- 找到真凶：H5 页顶 `div#iosHead` 占位 1092px（= 364pt）和宿主 header cell 364pt 都没收，而原生卡只画到 243pt（72 状态卡 + 101 指数 + 70 资金分布），中间 121pt 就是空白。
+- 改法：原生侧把 host cell 及同高外层 UIView 收到 243pt（只在定时器里改，绝不在 layout 回调里改），H5 侧同步把 `#iosHead` 改成 243×3=729px。
+- 诊断新增第 7c 节：塌陷执行次数 / 原始高度 / 目标高度 / 当前是否已对齐。
+
+## v1.11.0-clean
+
+- 点评卡节点摘掉后仍留 113pt：JSON 里只摘了 `Essentials` 子节点，外层 `flex` 容器（`className: p-1`、`style.height = 113` = 97 + 4 + 12 padding）还在。子节点被摘空后，把整个空 flex 节点一并丢弃。
+- 结论：**高度是子节点求和，别去改 frame**。
+
+## v1.10.1-clean
+
+- 紧急修复 v1.10.0 启动即崩（看门狗 SIGKILL）。原因：给 Swift 类挂它自己没重写的 `-layoutSubviews`，实际把 `-[UIView layoutSubviews]` 全局替换了，每个视图都进钩子、钩子里又改 frame → 无限递归。
+- 修法：`THSXMethodIsOwn` 拒绝替换继承方法 + `class_addMethod` 只给本类加覆写；钩子里只 `hidden` 不改 frame；新增 `Documents/THSX/disable` 全局急停。
+
+## v1.10.0-clean
+
+- 点评卡改从 DSL 数据层移除（拦 `NSJSONSerialization` 摘掉 `Essentials` 节点），视图层 hide + 压 0 退为兜底。
+- ⚠️ 这一版会崩机，请勿使用，见 v1.10.1。
+
+## v1.9.1-clean
+
+- H5 注入改为**多容器命中**：按栏目名文字 `contains` 找 6 个入口，每个各自上溯找到卡片容器后全部隐藏（之前只藏了 `#applications` 一个节点，可见的是另一份副本）。
+- DOM 探测加 `elementFromPoint` 屏幕取样、section 子节点、`#applications` 清单。
+
+## v1.9.0-clean
+
+- **定性：行情页是 H5 混合页**（`HXCWKWebView` 加载 `localhost:8088/hxapp/hqMarket/index.html`）。新增 `THSXWeb`，注入 JS 删除功能宫格。
+- 宫格从这里开始可以删掉。
+
+## v1.8.0-clean
+
+- 行情扫描改全量版：App 版本 / 运行时段 / 关键字类名 / 文字锚点 + 祖先链 / 滚动容器 / H5 检测 / 类名直方图。
+- 扫描证明 v1.7.0 那些类在运行时**零实例**。
+
+## v1.7.0-clean
+
+- 首次尝试：hook 静态索引里的 `HXHQMarketReviewCard` / `HXHQHUFunctions*`，高度压 0 + 隐藏 + 不请求。
+- ❌ 用户实测完全无效。教训：**静态索引里有的类不等于运行时会渲染，不能按类名猜**。
+
+---
+
+## v1.6.0-clean（已发布稳定版）
+
+- 底栏只留「行情 / 自选 / 交易」且全透明、默认进自选、长按底栏呼出工具宫格浮窗、长按自选进持仓股。
+- 股票详情页底栏隐藏「社区」并三等分。

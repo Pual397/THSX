@@ -1,6 +1,6 @@
 Package: com.ds.thsx
 Name: THSX
-Version: 1.13.0
+Version: 1.13.1
 Description: 同花顺至尊版 界面裁剪 + 诊断（底栏精简、工具浮窗、行情页清理；含悬浮球抓现场/行情扫描）
 Section: Tweaks
 Depends: firmware (>= 14.0), mobilesubstrate

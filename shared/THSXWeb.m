@@ -26,8 +26,10 @@
 #import <objc/runtime.h>
 
 static dispatch_source_t gWebTimer = nil;
+#if THSX_DIAG
 static NSString *gLastDOM = nil;
 static NSInteger gTick = 0;
+#endif
 
 #pragma mark - 配置
 
@@ -192,6 +194,8 @@ static NSString *THSXJSInstall(BOOL clean) {
 }
 
 /// 结构探测 v2：文字命中（模糊） + 已隐藏的卡 + 屏幕取样(elementFromPoint) + section 子节点
+/// 仅诊断版编译（功能版不需要，省一次全树遍历）
+#if THSX_DIAG
 static NSString *THSXJSDump(void) {
     return
 @"(function(){"
@@ -238,7 +242,9 @@ static NSString *THSXJSDump(void) {
  "return JSON.stringify(o);"
  "})()";
 }
+#endif
 
+#if THSX_DIAG
 static void THSXWriteDump(NSString *text) {
     if (!text.length) return;
     NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
@@ -247,6 +253,7 @@ static void THSXWriteDump(NSString *text) {
     [text writeToFile:[dir stringByAppendingPathComponent:@"hq-dom.txt"]
            atomically:YES encoding:NSUTF8StringEncoding error:NULL];
 }
+#endif
 
 /// 把 H5 顶部给原生卡预留的占位（div#iosHead）改成指定 pt 高。
 /// 实测 1092 css px = 364pt（页面 viewport 宽 1290 = 430pt × 3），所以 pt→px 用 innerWidth/vwPt 换算。
@@ -282,8 +289,11 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
         headJS = THSXJSCollapseHead(target, primary.bounds.size.width);
     }
 
+#if THSX_DIAG
+    // 仅诊断版：每 3 轮（约 6s）抓一次 DOM 快照写盘。功能版从不开这个（全树遍历 + 写文件）。
     gTick++;
     BOOL wantDump = (gTick % 3 == 1);
+#endif
 
     for (UIView *wv in webviews) {
         THSXJSEval(wv, install, ^(id result, NSError *error) {
@@ -298,6 +308,7 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
                 if (!error && result) THSXLog(@"WEB 占位: %@", result);
             });
         }
+#if THSX_DIAG
         if (wantDump && wv == primary) {
             THSXJSEval(wv, THSXJSDump(), ^(id result, NSError *error) {
                 if (!error && [result isKindOfClass:[NSString class]] && [result length] > 20) {
@@ -306,6 +317,7 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
                 }
             });
         }
+#endif
     }
 }
 
