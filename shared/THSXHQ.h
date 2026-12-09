@@ -15,9 +15,12 @@
 + (NSArray<NSString *> *)cleanTokens;
 + (BOOL)shouldClean:(NSString *)block;
 
-/// 一键开关（会重写 Documents/THSX/hq-clean.txt）
-+ (void)setCleanEnabled:(BOOL)on;
 + (BOOL)anyCleanEnabled;
+
+#if THSX_DIAG
+/// 一键开关（会重写 Documents/THSX/hq-clean.txt）—— 仅诊断面板使用
++ (void)setCleanEnabled:(BOOL)on;
+#endif
 
 /// 启动巡检（可重复调用，内部只起一个定时器）
 + (void)startWatching;

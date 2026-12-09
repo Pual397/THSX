@@ -84,15 +84,6 @@ static NSTimeInterval gWebTokensAt = 0;
     return [[self cleanTokens] containsObject:block.lowercaseString];
 }
 
-+ (void)setCleanEnabled:(BOOL)on {
-    NSString *text = on ? @"# 行情页 H5 要清理的块：grid=功能宫格（选股/打新日历/ETF基金…）\ngrid\n"
-                        : @"# 空 = H5 只探测不删\n";
-    [text writeToFile:THSXWebConfigPath() atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    gWebTokens = nil;
-    gWebTokensAt = 0;
-    THSXLog(@"WEB 开关 -> %@", on ? @"开" : @"关");
-}
-
 #pragma mark - 喂 JS 给 WKWebView（不依赖 WebKit 头文件）
 
 typedef void (*THSXJSEvalIMP)(id, SEL, NSString *, void (^)(id, NSError *));
@@ -288,10 +279,15 @@ static BOOL gSteadyClean = NO;
 static NSInteger gIdleRuns = 0;
 static BOOL gForceFull = YES;
 
-// 计数（诊断看是否真的省下来了）
+// 计数（仅诊断包：用来看稳态到底省了多少次跨进程调用）
+#if THSX_DIAG
 static NSInteger gFullRuns = 0;
 static NSInteger gBeats = 0;
 static NSInteger gSkips = 0;
+#define THSX_WEB_STAT(stmt) stmt
+#else
+#define THSX_WEB_STAT(stmt)
+#endif
 
 /// 心跳：确认页面内的注入标记还在、#iosHead 还是我们要的高度；被页面改回去就顺手改回来。
 /// 返回 'ok…' = 一切正常；其它值 = 需要恢复全量注入。
@@ -338,10 +334,10 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
 
     if (steady) {
         gIdleRuns++;
-        if (gIdleRuns % 3 != 0) { gSkips++; return; }   // 静默轮：不发任何 JS
+        if (gIdleRuns % 3 != 0) { THSX_WEB_STAT(gSkips++); return; }   // 静默轮：不发任何 JS
         NSString *beat = THSXJSHeartbeat(target, primary.bounds.size.width);
         if (!beat) return;
-        gBeats++;
+        THSX_WEB_STAT(gBeats++);
         THSXJSEval(primary, beat, ^(id result, NSError *error) {
             BOOL ok = !error && [result isKindOfClass:[NSString class]] && [result hasPrefix:@"ok"];
             if (!ok) {
@@ -364,7 +360,7 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
 
     // ---------- 非稳态：全量注入 ----------
     NSString *install = THSXJSInstall(clean);
-    gFullRuns++;
+    THSX_WEB_STAT(gFullRuns++);
 
     // 原生卡区塌陷：点评卡摘掉后 header 仍按 364 留白，这里把原生 cell 和 H5 的 #iosHead 一起收到 243
     NSString *headJS = nil;
@@ -433,7 +429,9 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     THSXLog(@"WEB 巡检启动（H5 清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
 }
 
-// 状态摘要：功能包也能用（出问题时靠它取证，不用换装诊断包）
+#if THSX_DIAG
+
+// 状态摘要：仅诊断包（功能包不带任何取证代码）
 + (NSString *)idleDump {
     BOOL steady = (gSteadyWV != nil && !gForceFull);
     return [NSString stringWithFormat:
@@ -443,8 +441,6 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
             gForceFull ? @"强制重装待命" : (gSteadyWV ? @"同一页面且已对齐" : @"还没装过 / 换了页面"),
             (long)gFullRuns, (long)gBeats, (long)gSkips, (long)gIdleRuns];
 }
-
-#if THSX_DIAG
 
 + (NSString *)lastDOMDump {
     return gLastDOM.length ? gLastDOM : @"（还没抓到：请待在行情页 6 秒以上，或页面还没加载完）";

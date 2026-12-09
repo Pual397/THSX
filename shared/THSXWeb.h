@@ -17,16 +17,12 @@
 + (NSArray<NSString *> *)cleanTokens;
 + (BOOL)shouldClean:(NSString *)block;
 
-/// 一键开关
-+ (void)setCleanEnabled:(BOOL)on;
-
 /// 启动巡检（可重复调用，内部只起一个定时器）
 + (void)startWatching;
 
-/// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）—— 功能包也编译，用于导出状态报告
-+ (NSString *)idleDump;
-
 #if THSX_DIAG
+/// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）
++ (NSString *)idleDump;
 /// 最近一次抓到的 DOM 结构（JSON 文本，给「行情扫描」用）
 + (NSString *)lastDOMDump;
 /// 原生「收盘点评」卡（HXHQMarketEssentials.MarketEssentialsDSL）的类/方法/宿主信息

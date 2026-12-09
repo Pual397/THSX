@@ -4,14 +4,21 @@
 
 ---
 
+## v1.15.1-clean
+
+**功能包回归「零诊断」**
+
+- 1.15.0 往功能包里塞的 `report` 取证出口撤掉了（`stateReport` / `checkReportTrigger` 及其 15 秒轮询检查全部删除）。
+- 顺带把仍在功能包里编译的诊断脚手架全部收回 `#if THSX_DIAG`：`idleDump` 状态摘要、安装记录 `gInstallNotes`、塌陷计数 `gCollapseRuns` / `gHeaderCutH`、稳态计数 `gFullRuns` / `gBeats` / `gSkips`；启动日志也不再打印编译时间戳。
+- 结果：功能包只做三件事——隐藏点评卡、把 header 收到 243pt、把 H5 的 `#iosHead` 改到同样高度。不写任何日志文件、不抓 DOM、不导出报告。要取证请换装 diag 包。
+
 ## v1.15.0-clean
 
-**工程修复 + 功能包也能取证**
+**工程修复**
 
 - **性能**：股票详情页底栏的巡检原来每 1 秒在整棵视图树里找「社区」按钮，不管你在哪个页面。改成先判断「上次找到的那条底栏是否仍是最上层可见」（用 `hitTest`，避免详情页 A 被 B 压住时误判），是就直接重排、不再遍历。页面切换本来就有 `viewDidAppear` / `viewDidLayoutSubviews` 的 hook 兜着。
 - **内存**：首页预热用的 VC 原来是永久强引用，等于它整棵视图树常驻。现在 60 秒后释放（数据早已进 App 自己的缓存管理器）。
-- **取证**：功能包不再只能靠换装诊断包排障。在 `Documents/THSX/` 建一个空文件 `report`，最多 15 秒后生成 `report-时间.txt`，内含版本 / 编译时间 / 当前配置 / 行情页原生与 H5 两套状态。看完把文件发我即可。
-- 版本号统一到 `THSXCore.h`（`THSX_VERSION` + `THSX_BUILD_STAMP`），修掉日志里写死的 `1.10.1 loaded`。
+- 版本号统一到 `THSXCore.h`，修掉日志里写死的 `1.10.1 loaded`。
 - 文案修正：工具浮窗是**长按「行情」格**触发（长按「自选」格进持仓股），之前 README 写成「长按底栏」。
 
 ## v1.14.0-clean

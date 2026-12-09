@@ -22,12 +22,19 @@
 #import <objc/runtime.h>
 
 static dispatch_source_t gHQTimer = nil;
+
+#if THSX_DIAG
+// 仅诊断包：记录安装过程，扫描报告的第 0 节会把它打出来
 static NSMutableArray<NSString *> *gInstallNotes = nil;
 
 static void THSXHQNote(NSString *s) {
     if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
     if (s) [gInstallNotes addObject:s];
 }
+#define THSXHQ_NOTE(s) THSXHQNote(s)
+#else
+#define THSXHQ_NOTE(s)
+#endif
 
 #pragma mark - 配置
 
@@ -49,10 +56,6 @@ static void THSXHQResetTokenCache(void) {
     gTokens = nil;
     gTokensAt = 0;
 }
-
-@interface THSXHQ (Private)
-+ (void)checkReportTrigger;
-@end
 
 @implementation THSXHQ
 
@@ -89,6 +92,8 @@ static void THSXHQResetTokenCache(void) {
     return [self cleanTokens].count > 0;
 }
 
+#if THSX_DIAG
+// 只有诊断面板的开关调用它；功能包不需要，也就不必带任何写文件代码
 + (void)setCleanEnabled:(BOOL)on {
     NSString *text = on ? @"# 行情页要清理的块：review=收盘点评卡片\n# （功能宫格的开关在 h5-clean.txt 的 grid）\nreview\n"
                         : @"# 空 = 行情页保持原样\n";
@@ -96,6 +101,7 @@ static void THSXHQResetTokenCache(void) {
     THSXHQResetTokenCache();
     THSXLog(@"HQ 清理开关 -> %@", on ? @"开" : @"关");
 }
+#endif
 
 #pragma mark - 头部塌陷：把点评卡留下的 113pt 空白从原生 header 里切掉
 //
@@ -108,9 +114,11 @@ static void THSXHQResetTokenCache(void) {
 // 注意：只在定时巡检里改 frame（不在任何 layout 回调里改），避免 1.10.0 那种递归。
 
 static __weak UIView *gEssLive = nil;
-static CGFloat gHeaderCutH = 0;
-static NSInteger gCollapseRuns = 0;
 static CGFloat gHeaderOrigH = 0;
+#if THSX_DIAG
+static CGFloat gHeaderCutH = 0;       // 仅诊断包：最近一次切到的目标高度
+static NSInteger gCollapseRuns = 0;   // 仅诊断包：塌陷执行次数
+#endif
 
 static UIView *THSXHQFindEssentialsLive(UIView *root) {
     if (!root) return nil;
@@ -162,7 +170,9 @@ CGFloat THSXHQCollapseHeaderEx(BOOL *didChange) {
     if (target < 80 || target > 600) return 0;
     if (gHeaderOrigH <= 0) gHeaderOrigH = cell.frame.size.height;
 
+#if THSX_DIAG
     gCollapseRuns++;
+#endif
     BOOL touched = NO;
     if (!flex.hidden) { flex.hidden = YES; touched = YES; }
 
@@ -194,7 +204,9 @@ CGFloat THSXHQCollapseHeaderEx(BOOL *didChange) {
         p = p.superview;
         pn++;
     }
+#if THSX_DIAG
     gHeaderCutH = target;
+#endif
     if (didChange) *didChange = touched;
     return target;
 }
@@ -221,12 +233,6 @@ CGFloat THSXHQCollapseHeader(void) {
 }
 
 + (void)sweep {
-    // 取证触发文件先查（即使放了 disable 急停，也还能导出报告）
-    static NSInteger gSweepRuns = 0;
-    if (gSweepRuns++ % 10 == 0) {
-        @try { [self checkReportTrigger]; } @catch (__unused NSException *e) {}
-    }
-
     if (THSXDisabled()) return;
     if (![self anyCleanEnabled]) return;
     UIWindow *key = THSXKeyWindow();
@@ -239,8 +245,7 @@ CGFloat THSXHQCollapseHeader(void) {
         THSXLog(@"检测到 Documents/THSX/disable，全部清理不启用");
         return;
     }
-    if (!gInstallNotes) gInstallNotes = [NSMutableArray array];
-    THSXHQNote(@"纯巡检模式：不 hook 任何 App 方法（只隐藏 / 收高度 / 改 H5 占位）");
+    THSXHQ_NOTE(@"纯巡检模式：不 hook 任何 App 方法（只隐藏 / 收高度 / 改 H5 占位）");
     if (gHQTimer) return;
 
     gHQTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
@@ -256,49 +261,6 @@ CGFloat THSXHQCollapseHeader(void) {
     });
     dispatch_resume(gHQTimer);
     THSXLog(@"HQ 巡检启动（清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
-}
-
-#pragma mark - 状态导出（功能包也能用，出问题时不必换装诊断包）
-
-/// 拼一份当前状态摘要：版本 / 配置 / 行情页两侧的落实情况。
-+ (NSString *)stateReport {
-    NSMutableString *sb = [NSMutableString string];
-    [sb appendFormat:@"THSX %@   build %s\n", THSX_VERSION, THSX_BUILD_STAMP];
-    [sb appendFormat:@"生成时间: %@\n", [NSDate date]];
-
-    [sb appendString:@"\n— 配置 —\n"];
-    [sb appendFormat:@"hq-clean 生效块: %@\n", [[self cleanTokens] componentsJoinedByString:@","]];
-    [sb appendFormat:@"h5-clean 生效块: %@\n", [[THSXWeb cleanTokens] componentsJoinedByString:@","]];
-    [sb appendFormat:@"keep-tabs: %@\n", [[THSXTab keepTitles] componentsJoinedByString:@","]];
-    [sb appendFormat:@"disable 急停: %@\n", THSXDisabled() ? @"存在（所有 hook 未装）" : @"无"];
-
-    [sb appendString:@"\n— 行情页·原生 —\n"];
-    UIWindow *key = THSXKeyWindow();
-    UIView *ess = key ? THSXHQFindEssentialsLive(key) : nil;
-    [sb appendFormat:@"点评卡视图: %@\n", ess ? THSXNameOf(ess) : @"没找到（可能不在行情页）"];
-    [sb appendFormat:@"Flex 已隐藏: %@\n", (ess && ess.superview.hidden) ? @"是" : @"否"];
-    [sb appendFormat:@"header 原始高度: %.0f   目标/当前: %.0f\n", gHeaderOrigH, gHeaderCutH];
-    [sb appendFormat:@"塌陷执行次数: %ld\n", (long)gCollapseRuns];
-
-    [sb appendString:@"\n— 行情页·H5 —\n"];
-    [sb appendString:[THSXWeb idleDump]];
-    [sb appendString:@"\n把这份文件发给我就能定位问题。\n"];
-    return sb;
-}
-
-/// 触发方式：在 Documents/THSX/ 建一个空文件 report → 最多 15s 后生成 report-时间.txt
-+ (void)checkReportTrigger {
-    NSString *dir = [THSXHQConfigPath() stringByDeletingLastPathComponent];
-    NSString *trigger = [dir stringByAppendingPathComponent:@"report"];
-    if (![[NSFileManager defaultManager] fileExistsAtPath:trigger]) return;
-
-    NSDateFormatter *df = [[NSDateFormatter alloc] init];
-    df.dateFormat = @"yyyyMMdd-HHmmss";
-    NSString *name = [NSString stringWithFormat:@"report-%@.txt", [df stringFromDate:[NSDate date]]];
-    NSString *out = [dir stringByAppendingPathComponent:name];
-    [[self stateReport] writeToFile:out atomically:YES encoding:NSUTF8StringEncoding error:NULL];
-    [[NSFileManager defaultManager] removeItemAtPath:trigger error:NULL];
-    THSXLog(@"已导出状态报告: %@", name);
 }
 
 @end
