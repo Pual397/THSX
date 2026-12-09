@@ -1,10 +1,10 @@
 //
 //  THSXHQ.h
-//  行情页清理：去掉「收盘点评 / 大盘点评」卡片，以及「选股·打新日历·ETF基金·同花顺热榜…」功能宫格
+//  行情页清理：把「收盘点评」卡片留下的整块区域收掉（原生 header 高度 + H5 顶部占位一起收）
 //
 //  开关：App 沙盒 Documents/THSX/hq-clean.txt
-//    每行一个块：review（点评卡片）/ functions（功能宫格）
-//    文件不存在 = 两块都清；文件里没有的块 = 保留；只写 off = 保持原样
+//    写 review = 清理；文件不存在也默认清理；写 off / 空文件 = 保持原样
+//    （功能宫格的开关在 h5-clean.txt 的 grid）
 //
 
 #import <UIKit/UIKit.h>
@@ -19,7 +19,7 @@
 + (void)setCleanEnabled:(BOOL)on;
 + (BOOL)anyCleanEnabled;
 
-/// 安装 hook + 巡检（可重复调用，内部只装一次）
+/// 启动巡检（可重复调用，内部只起一个定时器）
 + (void)startWatching;
 
 /// 把点评卡留下的空白从原生 header 上切掉（同时要配合 THSXWeb 把 H5 的 #iosHead 改成同样高度）

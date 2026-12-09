@@ -1,93 +1,65 @@
-# THSX —— 同花顺至尊版 诊断/裁剪插件
+# THSX —— 同花顺至尊版 精简插件（roothide）
 
-目标 App：`同花顺至尊版`（Bundle ID `cn.com.10jqka.iHexinFee`，可执行文件 `EQHexinFee`，分析版本 12.18.00）。
+目标 App：`同花顺至尊版`（Bundle ID `cn.com.10jqka.iHexinFee`，可执行 `EQHexinFee`，当前分析版本 12.18.00）。
 
-当前 **0.8.0 = 底栏只留行情/自选/交易 + 长按底栏呼出工具宫格浮窗 + 诊断/分享**。
+当前版本 **1.13.0**：底栏精简 + 工具浮窗 + 详情页底栏 + 行情页瘦身。两个壳同源（`shared/` 单一实现）：
 
-## 底栏与工具浮窗（0.8.0）
-
-- 底栏白名单默认改成 `行情 / 自选 / 交易`（首页整页不再进入视图树，首页那些浮动栏、推荐流自然不会出现）。
-  想改回可编辑 `Documents/THSX/keep-tabs.txt`（每行一个标题）。
-- **长按底栏 0.4 秒** → 底部浮窗弹出自带的工具宫格：
-  - 浮窗里是 App 自己的 `_TtC6HXGrid28HXHomePageGridViewController`（`initWithUserType:1`），
-    点图标走 App 原生跳转，数据也来自 App 自己的缓存；
-  - 点宫格里的图标后浮窗自动收起（0.25s 后），让跳转页面露出来；
-  - 点浮窗外或再长按可关闭。
-- 面板第二行有「工具浮窗」按钮，方便测试。
-
-## 首页改造（0.5~0.7 遗留，0.8 起首页默认不显示）
-
-- 隐藏导航条/兄弟视图 + `contentInset` 把宫格推到底部（不搬 view，避免和 App 布局打架）。
-- 「只能两栏」的深层限制：`HXFeedAppCloudCacheManager -setMaxGridCount:`（`_maxGridCount`），
-  hook 后上限 = `5 × 行数`；但账号里实际只有 9 个工具 + 应用商店，所以行数会自动收敛。
-- 「首页✓」开关：关掉会还原原来的首页布局（宫格搬回原位）。
-- 低频看护（每 1.5s 一次，只在首页存在时动作）：App 重新布局后自动再摆一次。
-
-
-## 底栏裁剪（本版生效）
-
-目标：底栏只留 **首页 / 行情 / 自选 / 交易**。
-
-- 裁剪点：`-[AMUITabFm createViewControllerForTab]` 返回的 VC 数组（tab 数量的唯一来源），
-  外加 `-[TabBarControllerEx getItems]` 作为展示层兜底。
-- 按 `tabBarItem.title` 匹配白名单；**命中 < 2 个或没有变化就原样返回**（绝不把底栏裁空）。
-- 越界保护：`-setSelectedIndex:` / `-hx_selectTabAtIndex:` 收到超出 `viewControllers.count` 的索引时忽略并记日志，
-  避免删 tab 后业务方按老索引跳转导致崩溃/白屏。
-- 白名单可用 `Documents/THSX/keep-tabs.txt` 覆盖（每行一个标题，`#` 注释；「底栏诊断」会自动生成带当前标题的模板）。
-  没有该文件或全是注释时，用内置的 `首页/行情/自选/交易`。
-- 每次裁剪都会在事件流里留一条 `TAB 裁剪[...]：N -> M ...` 或 `TAB 裁剪跳过[...]`，方便判断命中情况。
-
-## 装好之后怎么用
-
-1. 打开同花顺至尊版，右侧出现半透明圆形悬浮球 **「抓」**（可拖动，位置会记住）。
-2. 出现想分析的界面时：
-   - **长按悬浮球 0.6 秒** → 抓全量现场，写文件并**自动弹出分享菜单**（AirDrop / 存到「文件」/ 发微信）。
-   - **点一下悬浮球** → 诊断面板：
-
-| 按钮 | 作用 |
+| 壳 | 说明 |
 |---|---|
-| 抓现场 | 窗口 + VC 链 + 底栏 + 完整视图层级 + 最近 120 条事件 |
-| 只抓底栏 | 只导底栏相关结构（输出小） |
-| 底栏诊断 | `TabBarControllerEx` 内部状态 + `-_tabView` / `_hxCustomTabBar` 子树，并生成 `keep-tabs.txt` 模板 |
-| 类结构 | 按关键字 dump 类的方法/ivar（默认 `TabBar`） |
-| 分享 | 把最近一次抓取的文件重新弹分享菜单 |
-| 复制 / 清空事件 / 关闭 | — |
+| `clean` | 日常使用，无诊断面板 |
+| `diag` | 在 clean 的基础上加悬浮球「抓」+ 诊断面板（抓现场 / 行情扫描 / H5 DOM 等） |
 
-3. 抓取动作一律：写 `Documents/THSX/<name>-<时间戳>.txt` → 复制到剪贴板 → **自动弹分享菜单**。
+## 功能一览
 
-## 12.18.00 的底栏结构（静态分析结论）
+**底栏**
+- 白名单默认 `行情 / 自选 / 交易`，可用 `Documents/THSX/keep-tabs.txt` 覆盖（每行一个标题）。
+- 不裁 `viewControllers`（会打乱 App 内部下标，交易页曾因此崩溃），只隐藏格子。
+- 底栏全透明；越界 `setSelectedIndex:` 一律忽略，避免跳转崩白屏。
+- **长按底栏 0.4s** 弹出自带工具宫格浮窗（用 App 自己的 `HXHomePageGridViewController`，点图标走原生跳转）。
 
-- 底栏是 `TabBarControllerEx : UITabBarController`，由 `AMUITabFm` 创建持有（`_mainTabBar`）。
-- tab 数量 = `viewControllers` 个数（自定义模式下为 `hxBusinessTabs`），
-  标题/图标来自每个 VC 的 `tabBarItem`（`HXTabBarItem`）。
-  唯一 item 出口：`-[TabBarControllerEx getItems]`（调用方只有 `updateTabbar` / `tabView` / `hx_buildCustomTabItems`）。
-- VC 数组来自 `-[AMUITabFm createViewControllerForTab]`（调用方只有 `createBaseUi` 与 `refreshTabbarViewControllers`）。
-- 两套自绘底栏：旧 `TabBarViewEx`/`TabBarItemViewEx`，新 `HXCustomTabBar`，由 `-hx_customTabBarActive` 切换。
+**股票详情页**
+- 底栏隐藏「社区」并三等分；另有 `Documents/THSX/` 下若干开关（见交接文档第 6 节）。
 
-## 安全检测（本版已旁路）
+**行情页**（重点，改过很多轮）
+- 顶部「选股 / 打新日历 / ETF基金 / 同花顺热榜 / 大盘回顾 / 北交所」宫格：**纯 H5 DOM**，由 `THSXWeb` 注入 JS 按文字锚点隐藏（`display:none !important` + 1.5s 重试）。
+- 「收盘点评 / 午评」卡：原生 DSL 组件 `HXHQMarketEssentials.MarketEssentialsDSL`。它读不到高度、删 JSON 节点也无效——
+  真正占地方的是**宿主 cell 高度**和**H5 页顶占位 `div#iosHead`**，两者都按 header 高度 364pt 留白，而卡只画到 243pt。
+  做法：`THSXHQCollapseHeader()` 把 cell（及同高外层）切到 243，`THSXWeb` 同时把 `#iosHead` 改成 243×缩放 px，两边一起收。
 
-- `SecuritySDKManager` 的**实例检测与 `-safeExit` 在本 build 里是空实现**（`ret`），
-  `+checkAppEnvironment` 的返回值在两个调用点都被丢弃 → 不会因为越狱/注入被踢。
-- 真正会影响使用的是 `UIDevice(info) -hx_isJailbroken`（登录 `HULoginPopView`、交易加账户 `HUTradeAddAccountVC`），
-  本版统一 hook 成 `NO`。
-- 另外把 `+checkAppEnvironment`（返回 NO）、两处 `-safeExit`、`UMSAgent +isJailbroken` 一并旁路。
+**安全检测旁路**：`hx_isJailbroken` / `checkAppEnvironment` / `safeExit` / `UMSAgent +isJailbroken`。
+
+## 开关（App 沙盒 `Documents/THSX/`）
+
+| 文件 | 作用 |
+|---|---|
+| `hq-clean.txt` | 行情页点评卡：写 `review` 清理；不存在也默认清；写 `off` 或空文件 = 原样 |
+| `h5-clean.txt` | H5 宫格：`grid`（默认）/ `off`（只探测不删） |
+| `keep-tabs.txt` | 底栏白名单 |
+| `theme.txt` | 强制日夜（`light` / `dark`），不写则按背景亮度猜 |
+| `disable` | **急停**：文件存在时所有模块都不启用（救砖用） |
 
 ## 构建
 
-GitHub Actions，macOS runner + roothide theos：
+GitHub Actions（macOS runner + roothide theos），构建脚本会先 `sh tools/sync.sh` 把 `shared/` 同步到两个壳的 `Shared/`：
 
 ```
 make clean package FINALPACKAGE=1 SCHEME=roothide
 ```
 
-产物 artifact 名 `THSX-roothide`（诊断版不发 Release）。
+产物 artifact：`THSX-roothide`（诊断版）、`THSX-clean-roothide`（功能版）。
+
+## 目录
+
+```
+shared/    唯一实现（两个壳共用）
+clean/     功能版壳（Tweak.xm + Makefile + control）
+diag/      诊断版壳（另含 THSXPanel / THSXDiag）
+tools/     sync.sh（shared → 各壳 Shared）
+```
 
 ## 计划
 
-- [x] 0.1.0 可注入 + 抓界面元素
-- [x] 0.2.0 底栏专项诊断 + 登录越狱检测旁路
-- [x] 0.3.0 底栏裁剪：只保留「首页 / 行情 / 自选 / 交易」
-- [x] 0.4.0 抓取后直接分享文件
-- [x] 0.5.0 首页只留工具宫格 + 置底 + 行数可调
-- [ ] 宫格上方的空白区域内容（待定）
-- [ ] 其它界面元素（按用户逐条描述）
+- [x] 底栏裁剪 / 工具浮窗 / 详情页底栏
+- [x] 行情页 H5 宫格清理
+- [x] 行情页点评卡区域清理（cell + H5 占位一起收）
+- [ ] 行情页其它模块按需增删（等需求）

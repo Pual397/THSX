@@ -10,10 +10,12 @@
 //  做法：
 //    - 不 import WebKit、不链 WebKit：运行时从已加载的 WKWebView 上取
 //      evaluateJavaScript:completionHandler: 的 IMP 直接调，避免额外的框架依赖。
-//    - 注入的 JS 幂等（window.__thsxH5 标记），每 2s 补一次；页面重载后自动重装。
+//    - 注入的 JS 幂等（window.__thsxH2 标记），每 2s 补一次；页面重载后自动重装。
 //    - 找宫格的方式是「文字锚点 + 最低公共祖先」：命中 ≥3 个已知栏目文字才动手，
 //      再往上最多爬 4 层（限宽 ≤1.15 倍、限高 <500），因此不会误伤整页。
 //    - 删除用 display:none !important + 1.5s 重试，前端重渲染后仍然生效。
+//    - 另外负责把页面顶部的原生卡占位 div#iosHead 收到实际高度（配合 THSXHQCollapseHeader）：
+//      实测 #iosHead 1092 css px = 364pt，正好等于原生 header；卡只画到 243pt，差额就是那块空白。
 //
 //  安全边界：只改 DOM 样式，不删节点、不劫持请求、不改 App 数据结构。
 //
@@ -268,7 +270,8 @@ static NSString *THSXJSCollapseHead(CGFloat pt, CGFloat vwPt) {
     NSArray<UIView *> *webviews = THSXFindWebViews(key);
     if (webviews.count == 0) return;
 
-    BOOL clean = [self shouldClean:@"grid"];
+    // 宫格：h5-clean.txt 的 grid 为主；hq-clean.txt 里旧的 functions 仍兼容
+    BOOL clean = [self shouldClean:@"grid"] || [THSXHQ shouldClean:@"functions"];
     NSString *install = THSXJSInstall(clean);
     UIView *primary = THSXPrimaryWebView(webviews);
 

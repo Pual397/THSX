@@ -251,7 +251,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 #pragma mark - 同花顺主底栏（TabBarControllerEx）
 // 注意：不裁剪 viewControllers（会打乱 App 内部下标，交易页曾因 objectAtIndex:3 崩溃），
-// 只隐藏底栏里不在白名单的格子视图（见 THSXHQ applyTabBarItemVisibility）。
+// 只隐藏底栏里不在白名单的格子视图（白名单在 THSXTab 里）。
 
 %hook TabBarControllerEx
 
