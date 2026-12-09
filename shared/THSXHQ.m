@@ -2,11 +2,13 @@
 //  THSXHQ.m
 //  行情页清理
 //
-//  为什么这么做：
-//  「收盘点评」那张卡是 DSL 组件 HXHQMarketReviewCard，自己算高度（getCardHeight / sizeThatFits:）；
-//  「选股 / 打新日历 / ETF基金 / 同花顺热榜 / 大盘回顾」那一排是 HU 模块 HXHQHUFunctionsModule，
-//  内部装 HXHQHUFunctionsView（横向 UICollectionView）。这两块都由 App 按服务端数据自绘，不是写死的
-//  视图，所以只能从"类 + 高度"这一层下手：把两类对象的高度压到 0、内容藏掉，布局自然塌陷。
+//  1.10.0 起的分工（实测结论）：
+//  · 功能宫格（选股 / 打新日历 / ETF基金 …）是 **纯 H5 DOM**，由 THSXWeb 注入 JS 删掉 —— 已生效。
+//  · 「收盘点评 / 午评」那张卡是 **原生 DSL 组件** HXHQMarketEssentials.MarketEssentialsDSL，
+//    挂在 DSLRender 的 Flex 里。实测：hook 它的 -sizeThatFits: 返回 0 **无效**，说明高度不是视图测量出来的，
+//    而是写在下发的 DSL JSON 节点里。所以 1.10.0 改从**数据层**下手：拦 NSJSONSerialization，
+//    把 "Essentials" 组件节点从 JSON 里摘掉，DSL 从根上不渲染它，布局自然塌陷、不留白。
+//  · 视图层的 hide / 高度压 0 只作兜底（JSON 没拦到时至少不画内容）。
 //
 //  安全边界：所有 hook 只做「返回 0 / NO / 隐藏 / 不请求」，
 //  最坏结果是「没变化」，不会崩、不会改数据结构。
@@ -21,6 +23,9 @@ static dispatch_source_t gHQTimer = nil;
 static BOOL gHooksInstalled = NO;
 static NSMutableArray<NSString *> *gInstallNotes = nil;
 static BOOL gReviewHooked = NO, gFuncModuleHooked = NO, gFuncViewHooked = NO, gEssentialsHooked = NO;
+static BOOL gJSONHooked = NO, gEssentialsLayoutHooked = NO;
+static NSInteger gJSONStripCount = 0, gEssentialsLayoutCalls = 0, gEssentialsSizeCalls = 0;
+static NSString *gJSONStripNote = nil;
 
 /// Swift 类在运行时的名字是 _TtC20HXHQMarketEssentials20MarketEssentialsDSL，
 /// NSClassFromString(@"HXHQMarketEssentials.MarketEssentialsDSL") 拿不到，只能按后缀扫。
@@ -238,11 +243,153 @@ static void HK_FuncViewLayout(id self, SEL _cmd) {
 static CGSize (*gOrigEssentialsSize)(id, SEL, CGSize);
 
 static CGSize HK_EssentialsSize(id self, SEL _cmd, CGSize size) {
+    gEssentialsSizeCalls++;
     if ([THSXHQ shouldClean:@"review"]) {
         CGSize z = CGSizeMake(size.width, 0.0);
         return z;
     }
     return gOrigEssentialsSize ? gOrigEssentialsSize(self, _cmd, size) : size;
+}
+
+static void (*gOrigEssentialsLayout)(id, SEL);
+static BOOL gEssentialsZeroLogged = NO;
+
+static void HK_EssentialsLayout(id self, SEL _cmd) {
+    if (gOrigEssentialsLayout) gOrigEssentialsLayout(self, _cmd);
+    gEssentialsLayoutCalls++;
+    if (![THSXHQ shouldClean:@"review"]) return;
+    UIView *v = (UIView *)self;
+    if (!v.hidden) v.hidden = YES;
+    if (v.frame.size.height > 0.5) {
+        CGRect f = v.frame;
+        f.size.height = 0.0;
+        v.frame = f;
+        if (!gEssentialsZeroLogged) {
+            gEssentialsZeroLogged = YES;
+            THSXHQNote(@"点评卡自身高度已压 0（父 Flex 高度若不变，说明高度写死在 DSL JSON 里）");
+        }
+    }
+}
+
+#pragma mark - DSL 数据层：把 Essentials 节点从下发的 JSON 里剔掉（唯一能真正塌陷布局的办法）
+
+/// 判定：0=无关；2=确实是组件节点（类型类键值里含 Essentials）；1=只含该字符串但缺类型键（只取证、不删）
+static NSInteger THSXDictEssentialsLevel(id obj) {
+    if (![obj isKindOfClass:[NSDictionary class]]) return 0;
+    NSDictionary *d = (NSDictionary *)obj;
+    BOOL found = NO;
+    for (id k in d) {
+        id v = d[k];
+        if ([v isKindOfClass:[NSString class]] &&
+            [(NSString *)v rangeOfString:@"Essentials"].location != NSNotFound) { found = YES; break; }
+    }
+    if (!found) return 0;
+    NSArray<NSString *> *typeKeys = @[@"type", @"name", @"component", @"componentType",
+                                      @"widgetType", @"nodeType", @"template", @"templateType",
+                                      @"class", @"cls", @"viewType", @"elementType", @"styleType"];
+    for (NSString *tk in typeKeys) {
+        id v = d[tk];
+        if ([v isKindOfClass:[NSString class]] &&
+            [(NSString *)v rangeOfString:@"Essentials"].location != NSNotFound) return 2;
+    }
+    return 1;
+}
+
+/// 递归重建：命中即返回 nil（丢弃该节点）；调用前已确认整包含 "Essentials"，所以整份重建没问题
+static id THSXStripWalk(id obj, NSInteger *removed, NSMutableString *ev, NSString *path) {
+    if ([obj isKindOfClass:[NSArray class]]) {
+        NSArray *arr = (NSArray *)obj;
+        NSInteger before = *removed;
+        NSMutableArray *out = [NSMutableArray arrayWithCapacity:arr.count];
+        for (NSUInteger i = 0; i < arr.count; i++) {
+            NSString *sub = [NSString stringWithFormat:@"%@[%lu]", path ?: @"", (unsigned long)i];
+            id nv = THSXStripWalk(arr[i], removed, ev, sub);
+            if (nv) [out addObject:nv];
+        }
+        if (*removed != before && ev.length < 2600) {
+            [ev appendFormat:@"  父数组(路径 %@, 剩 %lu 项): %.600@\n",
+             path ?: @"?", (unsigned long)out.count, out];
+        }
+        return out;
+    }
+    if ([obj isKindOfClass:[NSDictionary class]]) {
+        NSInteger level = THSXDictEssentialsLevel(obj);
+        if (level == 2) {
+            (*removed)++;
+            if (ev.length < 1600) {
+                NSArray *keys = [[(NSDictionary *)obj allKeys] sortedArrayUsingSelector:@selector(compare:)];
+                [ev appendFormat:@"命中路径: %@\n  节点键: %@\n  片段: %.500@\n",
+                 path ?: @"?", [keys componentsJoinedByString:@","], obj];
+            }
+            return nil;
+        }
+        if (level == 1 && ev.length < 1200) {
+            NSArray *keys = [[(NSDictionary *)obj allKeys] sortedArrayUsingSelector:@selector(compare:)];
+            [ev appendFormat:@"[仅取证] 路径 %@ 含 Essentials 但没有类型键，未删。键: %@\n",
+             path ?: @"?", [keys componentsJoinedByString:@","]];
+        }
+        NSInteger before = *removed;
+        NSMutableDictionary *out = [NSMutableDictionary dictionaryWithCapacity:[(NSDictionary *)obj count]];
+        for (id k in (NSDictionary *)obj) {
+            id nv = THSXStripWalk([(NSDictionary *)obj objectForKey:k], removed, ev,
+                                  [NSString stringWithFormat:@"%@.%@", path ?: @"", k]);
+            if (nv) out[k] = nv;
+        }
+        if (*removed != before && ev.length < 2600) {
+            [ev appendFormat:@"  父节点(路径 %@): %.700@\n", path ?: @"?", out];
+        }
+        return out;
+    }
+    return obj;
+}
+
+static void THSXHQWriteStripNote(NSString *text) {
+    if (!text.length) return;
+    NSString *doc = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    if (!doc) return;
+    NSString *dir = [doc stringByAppendingPathComponent:@"THSX"];
+    [[NSFileManager defaultManager] createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:NULL];
+    [text writeToFile:[dir stringByAppendingPathComponent:@"dsl-strip.txt"]
+           atomically:YES encoding:NSUTF8StringEncoding error:NULL];
+}
+
+static id (*gOrigJSONParse)(id, SEL, NSData *, NSUInteger, NSError **);
+
+/// +[NSJSONSerialization JSONObjectWithData:options:error:]
+/// 只做一件事：请求里含 "Essentials" 的 JSON，把该节点摘掉，让 DSL 从根上不渲染这张卡。
+static id HK_JSONParse(id self, SEL _cmd, NSData *data, NSUInteger opt, NSError **err) {
+    id obj = gOrigJSONParse ? gOrigJSONParse(self, _cmd, data, opt, err) : nil;
+    if (!obj) return obj;
+    if (![THSXHQ shouldClean:@"review"]) return obj;
+    if (data.length < 32 || data.length > 8 * 1024 * 1024) return obj;
+
+    NSData *needle = [@"Essentials" dataUsingEncoding:NSUTF8StringEncoding];
+    if ([data rangeOfData:needle options:0 range:NSMakeRange(0, data.length)].location == NSNotFound) return obj;
+
+    NSInteger removed = 0;
+    NSMutableString *ev = [NSMutableString string];
+    id out = THSXStripWalk(obj, &removed, ev, @"root");
+    if (removed > 0) {
+        gJSONStripCount += removed;
+        if (!gJSONStripNote) {
+            gJSONStripNote = [NSString stringWithFormat:@"JSON 剔除 %ld 个 Essentials 节点（%lu 字节）\n%@",
+                              (long)removed, (unsigned long)data.length, ev];
+            THSXHQWriteStripNote(gJSONStripNote);
+        }
+        THSXLog(@"HQ JSON 剔除 Essentials 节点 %ld 个", (long)removed);
+        return out;
+    }
+    return obj;
+}
+
+static void THSXHQInstallJSONHook(void) {
+    if (gJSONHooked) return;
+    Method m = class_getClassMethod([NSJSONSerialization class], @selector(JSONObjectWithData:options:error:));
+    if (!m) return;
+    gJSONHooked = YES;
+    gOrigJSONParse = (id (*)(id, SEL, NSData *, NSUInteger, NSError **))method_getImplementation(m);
+    method_setImplementation(m, (IMP)HK_JSONParse);
+    THSXHQNote(@"已挂 +[NSJSONSerialization JSONObjectWithData:options:error:]（从 DSL JSON 剔除点评卡）");
 }
 
 #pragma mark - 安装 / 巡检
@@ -291,10 +438,16 @@ static CGSize HK_EssentialsSize(id self, SEL _cmd, CGSize size) {
         if (essentials) {
             gEssentialsHooked = YES;
             THSXHQSwap(essentials, @"sizeThatFits:", (IMP)HK_EssentialsSize, (IMP *)&gOrigEssentialsSize);
-            THSXHQNote([NSString stringWithFormat:@"已挂 %@ -sizeThatFits:（收盘点评卡压 0）",
+            if (!gEssentialsLayoutHooked) {
+                gEssentialsLayoutHooked = YES;
+                THSXHQSwap(essentials, @"layoutSubviews", (IMP)HK_EssentialsLayout, (IMP *)&gOrigEssentialsLayout);
+            }
+            THSXHQNote([NSString stringWithFormat:@"已挂 %@ -sizeThatFits: / -layoutSubviews",
                         NSStringFromClass(essentials)]);
         }
     }
+
+    THSXHQInstallJSONHook();
 }
 
 /// 兜底巡检：hook 没覆盖到的实例（例如 hook 装好之前就已创建），按类名藏掉
@@ -640,11 +793,166 @@ static void THSXHQCountClasses(UIView *view, NSInteger depth, NSMutableDictionar
     // ---------- 7. 原生「收盘点评」卡 ----------
     [sb appendString:@"\n---------- 7. 原生卡（MarketEssentialsDSL）----------\n"];
     [sb appendString:[THSXWeb nativeDump]];
+    [sb appendString:@"\n--- 7b. 数据层 / 布局层钩子状态 ---\n"];
+    [sb appendString:[self essentialsDump]];
 
     // ---------- 8. H5 DOM ----------
     [sb appendString:@"\n---------- 8. H5 DOM（JSON）----------\n"];
     [sb appendString:[THSXWeb lastDOMDump]];
     [sb appendString:@"\n"];
+
+    return sb;
+}
+
+#pragma mark - 点评卡数据层转储
+
+static void THSXCollectEssentials(UIView *v, NSInteger depth, NSMutableArray<UIView *> *out) {
+    if (!v || depth > 34 || out.count > 6) return;
+    if ([NSStringFromClass([v class]) hasSuffix:@"MarketEssentialsDSL"]) {
+        [out addObject:v];
+        return;
+    }
+    for (UIView *sub in v.subviews) THSXCollectEssentials(sub, depth + 1, out);
+}
+
+static NSString *THSXClassMethods(id obj, NSArray<NSString *> *keywords, NSInteger max) {
+    if (!obj) return @"（nil）";
+    NSMutableArray<NSString *> *hits = [NSMutableArray array];
+    unsigned int n = 0;
+    Method *ms = class_copyMethodList(object_getClass(obj), &n);
+    // object_getClass(obj) 是元类，拿的是类方法；实例方法要 [obj class]
+    free(ms);
+    ms = class_copyMethodList([obj class], &n);
+    if (!ms) return @"（无）";
+    for (unsigned int i = 0; i < n && (NSInteger)hits.count < max; i++) {
+        NSString *name = NSStringFromSelector(method_getName(ms[i]));
+        for (NSString *kw in keywords) {
+            if ([name rangeOfString:kw options:NSCaseInsensitiveSearch].location != NSNotFound) {
+                [hits addObject:name];
+                break;
+            }
+        }
+    }
+    free(ms);
+    return hits.count ? [hits componentsJoinedByString:@", "] : @"（无）";
+}
+
+/// 只读数值/对象 ivar，遇到结构体跳过（避免读到野指针）
+static NSString *THSXIvarValues(id obj) {
+    if (!obj) return @"（nil）";
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    unsigned int n = 0;
+    Ivar *ivars = class_copyIvarList([obj class], &n);
+    if (!ivars) return @"（无）";
+    for (unsigned int i = 0; i < n && i < 40; i++) {
+        const char *name = ivar_getName(ivars[i]);
+        const char *type = ivar_getTypeEncoding(ivars[i]);
+        if (!name || !type) continue;
+        NSString *val = nil;
+        if (type[0] == '@') {
+            id o = object_getIvar(obj, ivars[i]);
+            if (!o) val = @"nil";
+            else {
+                NSString *d = [o isKindOfClass:[NSString class]] || [o isKindOfClass:[NSNumber class]]
+                              ? [o description] : [NSString stringWithFormat:@"<%@ %p>", THSXNameOf(o), o];
+                val = d.length > 70 ? [[d substringToIndex:70] stringByAppendingString:@"…"] : d;
+            }
+        } else if (type[0] == 'd') {
+            val = [NSString stringWithFormat:@"%.2f", *(double *)((char *)(__bridge void *)obj + ivar_getOffset(ivars[i]))];
+        } else if (type[0] == 'q' || type[0] == 'Q') {
+            val = [NSString stringWithFormat:@"%lld", *(long long *)((char *)(__bridge void *)obj + ivar_getOffset(ivars[i]))];
+        } else if (type[0] == 'i' || type[0] == 'I') {
+            val = [NSString stringWithFormat:@"%d", *(int *)((char *)(__bridge void *)obj + ivar_getOffset(ivars[i]))];
+        } else if (type[0] == 'B') {
+            val = *(BOOL *)((char *)(__bridge void *)obj + ivar_getOffset(ivars[i])) ? @"YES" : @"NO";
+        } else {
+            continue;   // 结构体/指针等直接跳过
+        }
+        [lines addObject:[NSString stringWithFormat:@"%@(%s)=%@", [NSString stringWithUTF8String:name], type, val]];
+    }
+    free(ivars);
+    return lines.count ? [lines componentsJoinedByString:@"; "] : @"（无非结构体 ivar）";
+}
+
+static NSString *THSXTryKVC(id obj, NSArray<NSString *> *keys) {
+    for (NSString *k in keys) {
+        @try {
+            id v = [obj valueForKey:k];
+            if (v) {
+                NSString *d = [v isKindOfClass:[NSString class]] ? v : [v description];
+                if (d.length > 700) d = [[d substringToIndex:700] stringByAppendingString:@"…"];
+                return [NSString stringWithFormat:@"%@ = %@", k, d];
+            }
+        } @catch (NSException *e) { }
+    }
+    return @"（取不到）";
+}
+
++ (NSString *)essentialsDump {
+    NSMutableString *sb = [NSMutableString string];
+
+    [sb appendFormat:@"JSON 钩子: %@   剔除累计 %ld 个节点\n",
+     gJSONHooked ? @"已装" : @"未装", (long)gJSONStripCount];
+    if (gJSONStripNote.length) {
+        [sb appendFormat:@"%@\n", gJSONStripNote];
+    } else {
+        [sb appendString:@"（还没拦到含 Essentials 的 JSON —— 若页面刷新过仍为空，说明这份 DSL 数据不是 NSJSONSerialization 解析的）\n"];
+    }
+    [sb appendFormat:@"-sizeThatFits: 被调用 %ld 次   -layoutSubviews 被调用 %ld 次   自身高度压 0: %@\n",
+     (long)gEssentialsSizeCalls, (long)gEssentialsLayoutCalls, gEssentialsZeroLogged ? @"已生效" : @"未触发"];
+
+    for (NSString *sel in @[@"dsl_sizeThatFits:", @"dsl_sizeThatFitsMinimumSize:maximumSize:",
+                            @"dsl_applyLayoutPreservingOrigin:affectedShadowViews:"]) {
+        Method m = class_getInstanceMethod([UIView class], NSSelectorFromString(sel));
+        const char *t = m ? method_getTypeEncoding(m) : NULL;
+        [sb appendFormat:@"UIView -%@  编码=%s\n", sel, t ? t : "（不存在）"];
+    }
+
+    UIWindow *key = THSXKeyWindow();
+    NSMutableArray<UIView *> *found = [NSMutableArray array];
+    for (UIWindow *w in THSXAppWindows()) THSXCollectEssentials(w, 0, found);
+    (void)key;
+
+    [sb appendFormat:@"活着的点评卡实例: %lu 个\n", (unsigned long)found.count];
+    NSInteger idx = 0;
+    for (UIView *v in found) {
+        idx++;
+        [sb appendFormat:@"[%ld] %@ %@  hidden=%d\n", (long)idx, THSXNameOf(v), THSXHQFrameStr(v.frame), v.hidden ? 1 : 0];
+        UIView *sup = v.superview;
+        NSInteger up = 0;
+        while (sup && up < 6) {
+            [sb appendFormat:@"   ↑ %@ %@\n", THSXNameOf(sup), THSXHQFrameStr(sup.frame)];
+            sup = sup.superview;
+            up++;
+        }
+        id node = nil;
+        for (NSString *k in @[@"dsl_node", @"dslNode", @"node", @"dsl_renderObject"]) {
+            @try { node = [v valueForKey:k]; } @catch (NSException *e) { }
+            if (node) break;
+        }
+        [sb appendFormat:@"   node: %@\n", node ? THSXNameOf(node) : @"（取不到）"];
+        if (node) {
+            [sb appendFormat:@"     ivars: %@\n", THSXIvarValues(node)];
+            [sb appendFormat:@"     含 size/height/layout/style 的方法: %@\n",
+             THSXClassMethods(node, @[@"size", @"height", @"layout", @"style", @"frame", @"node"], 40)];
+            id style = nil;
+            for (NSString *k in @[@"style", @"nodeStyle", @"dsl_style"]) {
+                @try { style = [node valueForKey:k]; } @catch (NSException *e) { }
+                if (style) break;
+            }
+            [sb appendFormat:@"     style: %@\n", style ? THSXNameOf(style) : @"（取不到）"];
+            if (style) {
+                [sb appendFormat:@"       ivars: %@\n", THSXIvarValues(style)];
+                [sb appendFormat:@"       desc: %@\n", THSXTryKVC(style, @[@"description"])];
+            }
+            [sb appendFormat:@"     原始节点: %@\n", THSXTryKVC(node, @[@"originDict", @"originDictionary", @"jsonDict", @"data", @"props", @"attributes"])];
+        }
+        // 父 Flex 的类名（下一版若要直接 hook Flex 的高度赋值，用这个类）
+        Class flexCls = [v.superview class];
+        [sb appendFormat:@"   父容器类: %@（-setFrame: 存在? %@）\n",
+         flexCls ? NSStringFromClass(flexCls) : @"nil",
+         flexCls && class_getInstanceMethod(flexCls, @selector(setFrame:)) ? @"是" : @"否"];
+    }
 
     return sb;
 }

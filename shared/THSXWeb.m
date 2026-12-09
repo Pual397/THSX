@@ -121,6 +121,33 @@ static NSArray<UIView *> *THSXFindWebViews(UIView *root) {
     return out;
 }
 
+static NSString *THSXWebViewURL(id wv) {
+    @try {
+        id u = [wv valueForKey:@"URL"];
+        if ([u isKindOfClass:[NSURL class]]) return [(NSURL *)u absoluteString];
+        if ([u isKindOfClass:[NSString class]]) return (NSString *)u;
+    } @catch (NSException *e) { }
+    return @"";
+}
+
+/// 有多个 WKWebView 时（行情页常有隐藏的几个），优先选真正加载 hqMarket 的那个
+static UIView *THSXPrimaryWebView(NSArray<UIView *> *webviews) {
+    UIView *best = nil;
+    for (UIView *wv in webviews) {
+        NSString *u = THSXWebViewURL(wv);
+        if ([u rangeOfString:@"hqMarket"].location != NSNotFound) return wv;
+        if (!best && u.length) best = wv;
+    }
+    if (best) return best;
+    // 都没有 URL 信息：按面积挑最大的
+    CGFloat area = 0;
+    for (UIView *wv in webviews) {
+        CGFloat a = wv.frame.size.width * wv.frame.size.height;
+        if (a > area) { area = a; best = wv; }
+    }
+    return best;
+}
+
 #pragma mark - 注入脚本
 
 /// 幂等安装 v2：把所有「含目标文字且可见」的元素各自上溯到卡片级容器，全部隐藏
@@ -192,6 +219,15 @@ static NSString *THSXJSDump(void) {
  "var sc=document.querySelector('#lazy_scroll')||document.body;"
  "for(i=0;i<sc.children.length&&i<28;i++){e=sc.children[i];cs=getComputedStyle(e);"
  "o.sec.push(nm(e)+' '+rc(e)+' '+cs.display);}"
+ "o.app=[],o.spacer=[];"
+ "var ap=document.querySelector('#app');"
+ "if(ap){for(i=0;i<ap.children.length&&i<24;i++){e=ap.children[i];cs=getComputedStyle(e);"
+ "o.app.push(nm(e)+' '+rc(e)+' '+cs.display);}"
+ "var walk=function(box,d){if(!box||d>3)return;for(var j=0;j<box.children.length;j++){"
+ "var c=box.children[j],r=c.getBoundingClientRect(),t=tx(c);"
+ "if(r.height>=80&&t.length===0&&o.spacer.length<16){o.spacer.push(nm(c)+' h='+Math.round(r.height)+' y='+Math.round(r.top+window.pageYOffset));}"
+ "walk(c,d+1);}};"
+ "walk(ap,0);}"
  "for(i=0;i<all.length&&o.apps.length<14;i++){e=all[i];"
  "var id=e.id||'',cl=(typeof e.className==='string')?e.className:'';"
  "if((id+cl).toLowerCase().indexOf('applications')>=0){"
@@ -219,6 +255,7 @@ static void THSXWriteDump(NSString *text) {
 
     BOOL clean = [self shouldClean:@"grid"];
     NSString *install = THSXJSInstall(clean);
+    UIView *primary = THSXPrimaryWebView(webviews);
 
     gTick++;
     BOOL wantDump = (gTick % 3 == 1);
@@ -231,7 +268,7 @@ static void THSXWriteDump(NSString *text) {
                 THSXLog(@"WEB 注入: %@", result);
             }
         });
-        if (wantDump) {
+        if (wantDump && wv == primary) {
             THSXJSEval(wv, THSXJSDump(), ^(id result, NSError *error) {
                 if (!error && [result isKindOfClass:[NSString class]] && [result length] > 20) {
                     gLastDOM = result;
