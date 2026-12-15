@@ -6,6 +6,7 @@
 #import "THSXDetailProbe.h"
 #import "THSXDiag.h"
 #import "THSXCore.h"
+#import <objc/message.h>
 #import <math.h>
 
 static dispatch_source_t gDetailTimer = nil;
