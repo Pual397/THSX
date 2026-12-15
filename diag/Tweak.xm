@@ -13,6 +13,7 @@
 #import "THSXStockBar.h"
 #import "THSXHQ.h"
 #import "THSXWeb.h"
+#import "THSXDetailProbe.h"
 
 #pragma mark - App 私有类声明（只为编译期类型，实现都在 App 里）
 
@@ -456,6 +457,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
                        dispatch_get_main_queue(), ^{
             [THSXHome startWatching];
             [THSXTools startWatching];
+            [THSXDetailProbe startWatching];
         });
     }
 }

@@ -7,6 +7,7 @@
 #import "THSXHome.h"
 #import "THSXTools.h"
 #import "THSXHQ.h"
+#import "THSXDetailProbe.h"
 
 #define THSX_WINDOW_TAG 0x7B5D0001
 
@@ -164,6 +165,7 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
         [self button:@"工具诊断" action:@selector(showToolsDiagnose)],
         [self button:@"行情清理" action:@selector(toggleHQClean)],
         [self button:@"行情扫描" action:@selector(scanHQPage)],
+        [self button:@"详情探测" action:@selector(probeDetail)],
     ];
     for (UIButton *b in self.row2) [self.card addSubview:b];
 
@@ -243,7 +245,9 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
 
     CGFloat rowH = 34;
     CGFloat gap = 8;
-    CGFloat bw1 = (cw - gap * 3) / 4;
+    NSUInteger n12 = MAX(self.row1.count, self.row2.count);
+    if (n12 < 4) n12 = 4;
+    CGFloat bw1 = (cw - gap * (CGFloat)(n12 - 1)) / (CGFloat)n12;
     CGFloat by = 40;
     for (NSUInteger i = 0; i < self.row1.count; i++) {
         self.row1[i].frame = CGRectMake(pad + i * (bw1 + gap), by, bw1, rowH);
@@ -298,6 +302,22 @@ static UIViewController *gPanelVC = nil;   // 强引用，防止被释放
     self.textView.text = text;
     self.lastCapturePath = path;
     self.statusLabel.text = [NSString stringWithFormat:@"底栏诊断 %lu 字符 · %@",
+                             (unsigned long)text.length, path.lastPathComponent];
+    [self.textView setContentOffset:CGPointZero animated:NO];
+    [THSXPanel shareFileAtPath:path];
+}
+
+- (void)probeDetail {
+    NSString *text = [THSXDetailProbe captureNow];
+    if ([text hasPrefix:@"（当前不在"]) {
+        self.textView.text = text;
+        self.statusLabel.text = @"当前不在详情页";
+        return;
+    }
+    NSString *path = [THSXDiag saveAndCopy:text name:@"detail"];
+    self.textView.text = text;
+    self.lastCapturePath = path;
+    self.statusLabel.text = [NSString stringWithFormat:@"详情探测 %lu 字符 · %@",
                              (unsigned long)text.length, path.lastPathComponent];
     [self.textView setContentOffset:CGPointZero animated:NO];
     [THSXPanel shareFileAtPath:path];
