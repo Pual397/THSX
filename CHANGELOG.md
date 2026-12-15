@@ -4,6 +4,15 @@
 
 ---
 
+## v1.17.0 (板块指数详情页底栏：去掉「社区」「买期货」)
+
+**两个壳同步生效（未推送构建，等空白异常一并处理）**
+
+- 板块指数详情页的底栏是另一套结构：`HXStockDetailBottomToolbarsView` 里的 `UICollectionView`（格子 `HXBottomToolbarCell` / `HXBottomToolbarAnimationCell`，按钮是 `UILabel` 而不是老的 `UIButton`）。之前只处理老结构，所以这套底栏上的「社区」「买期货」还在。
+- `THSXStockBar` 新增对新结构的处理：按标题隐藏「社区」「买期货」格子，剩余格子（买指数 / 加自选 / 功能等）按底栏宽度均分，格内图标和标题同步重新居中；格子被 App 复用成别的按钮时自动恢复显示，不会误伤。
+- 老结构（股票详情页的 `UIButton` 底栏）逻辑原样保留。
+- 版本号 1.17.0。
+
 ## v1.16.0 (diag 新增详情页底部空白探针)
 
 **只动诊断包；clean 版行为不变**

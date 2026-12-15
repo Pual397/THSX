@@ -1,6 +1,9 @@
 //
 //  THSXStockBar.m
-//  股票详情页底栏：隐藏「社区」，其余按钮均分底栏宽度
+//  股票/指数详情页底栏：
+//    1) 老结构（UIButton 格子）：隐藏「社区」，其余按钮均分底栏宽度
+//    2) 新结构（HXStockDetailBottomToolbarsView 集合视图）：隐藏「社区」「买期货」，
+//       其余格子均分（板块指数等详情页用这套）
 //  关键点：App 每次布局都会重排这些格子，所以必须在它布局完之后再写一次（见 applyLayout）
 //
 
@@ -14,10 +17,13 @@ static dispatch_source_t gFastTimer = nil;
 static IMP gOrigRowLayout = NULL;
 static __weak UIView *gRow = nil;          // [70,0 360x44]
 static __weak UIView *gCommunityCell = nil; // [90,0 90x44]
+static __weak UICollectionView *gToolbarCV = nil; // HXStockDetailBottomToolbarsView 里的集合视图
 
 @interface THSXStockBar ()
 + (void)relayoutRow:(UIView *)row communityCell:(UIView *)cell;
 + (void)attachLayoutHookToRow:(UIView *)row;
++ (void)ensureToolbar:(UIWindow *)key;
++ (void)layoutToolbar:(UICollectionView *)cv;
 @end
 
 @implementation THSXStockBar
@@ -113,6 +119,84 @@ static void THSXRowLayoutHook(id self, SEL _cmd) {
     }
 }
 
+#pragma mark - 新结构：HXStockDetailBottomToolbarsView（集合视图）
+
+/// 需要从详情页底栏移除的按钮标题
+static BOOL THSXBarTitleIsTarget(NSString *t) {
+    return [t isEqualToString:@"社区"] || [t isEqualToString:@"买期货"];
+}
+
+static BOOL THSXViewHasTargetTitle(UIView *view, NSInteger depth) {
+    if (!view || depth > 6) return NO;
+    if ([view isKindOfClass:[UILabel class]]) {
+        if (THSXBarTitleIsTarget(((UILabel *)view).text)) return YES;
+    } else if ([view isKindOfClass:[UIButton class]]) {
+        if (THSXBarTitleIsTarget([(UIButton *)view currentTitle])) return YES;
+    }
+    for (UIView *sub in view.subviews) {
+        if (THSXViewHasTargetTitle(sub, depth + 1)) return YES;
+    }
+    return NO;
+}
+
+static const void *kTHSXHiddenToolbarCellKey = &kTHSXHiddenToolbarCellKey;
+
+static void THSXCollectToolbarCells(UIView *v, NSInteger depth,
+                                    NSMutableArray<UICollectionViewCell *> *out,
+                                    NSMutableSet *seen) {
+    if (!v || depth > 2) return;
+    if ([v isKindOfClass:[UICollectionViewCell class]]) {
+        if (![seen containsObject:v]) {
+            [seen addObject:v];
+            [out addObject:(UICollectionViewCell *)v];
+        }
+        return;
+    }
+    for (UIView *sub in v.subviews) {
+        THSXCollectToolbarCells(sub, depth + 1, out, seen);
+    }
+}
+
+/// 单元格变宽/变窄后，把内部图标和标题重新摆到水平居中位置
+static void THSXReflowToolbarCell(UICollectionViewCell *cell, CGFloat oldW, CGFloat newW) {
+    UIView *content = cell.contentView;
+    if (!content || oldW <= 1.0) return;
+    CGFloat delta = (newW - oldW) / 2.0;
+    for (UIView *sub in content.subviews) {
+        if (sub.hidden) continue;
+        CGRect f = sub.frame;
+        if (f.origin.x <= 1.0 && f.size.width >= oldW - 1.0) {
+            // 标题这类通栏视图：跟着新宽度拉满
+            f.origin.x = 0;
+            f.size.width = newW;
+            sub.frame = f;
+        } else if (fabs(CGRectGetMidX(f) - oldW / 2.0) <= 2.0) {
+            // 原本就居中的（图标）：新宽度下继续居中
+            f.origin.x = (newW - f.size.width) / 2.0;
+            sub.frame = f;
+        } else if (fabs(delta) > 0.01) {
+            // 跟着居中元素一起平移的小角标
+            f.origin.x += delta;
+            sub.frame = f;
+        }
+    }
+}
+
+static void THSXCollectToolbars(UIView *v, NSInteger depth, NSMutableArray<UICollectionView *> *out) {
+    if (!v || depth > 24) return;
+    if ([v isKindOfClass:[UICollectionView class]]) {
+        UICollectionView *cv = (UICollectionView *)v;
+        id ds = cv.dataSource;
+        NSString *dsName = ds ? THSXNameOf(ds) : @"";
+        if ([dsName containsString:@"BottomToolbar"] || [dsName containsString:@"StockDetailBottom"]) {
+            [out addObject:cv];
+        }
+    }
+    for (UIView *sub in v.subviews) {
+        THSXCollectToolbars(sub, depth + 1, out);
+    }
+}
+
 #pragma mark - 入口
 
 /// 上次找到的底栏行现在是否仍是最上层可见的那一条。
@@ -130,8 +214,10 @@ static BOOL THSXBarIsOnTop(UIWindow *key) {
 
 + (void)applyLayout {
     UIWindow *key = THSXKeyWindow();
+    if (!key) return;
     if (THSXBarIsOnTop(key)) {
         [self relayoutRow:gRow communityCell:gCommunityCell];
+        [self ensureToolbar:key];
         return;
     }
     [self ensureBar];
@@ -142,23 +228,106 @@ static BOOL THSXBarIsOnTop(UIWindow *key) {
     if (!key) return;
 
     // 上一轮找到的底栏行还活着（且仍是最上层）就别再全树找「社区」按钮 ——
-    // 原来 1s 一次的全窗口遍历完全没必要；页面切换由 viewDidAppear / viewDidLayoutSubviews 的 hook 触发。
+    // 页面切换由 viewDidAppear / viewDidLayoutSubviews 的 hook 触发。
     if (THSXBarIsOnTop(key)) {
         [self relayoutRow:gRow communityCell:gCommunityCell];
-        return;
+    } else {
+        UIButton *community = THSXFindButtonWithTitle(key, @"社区", 0);
+        if (community) {
+            UIView *cell = community.superview;
+            UIView *row = cell.superview;
+            if (cell && row) {
+                gRow = row;
+                gCommunityCell = cell;
+                [self attachLayoutHookToRow:row];
+                [self relayoutRow:row communityCell:cell];
+            }
+        }
     }
 
-    UIButton *community = THSXFindButtonWithTitle(key, @"社区", 0);
-    if (!community) return;
+    [self ensureToolbar:key];
+}
 
-    UIView *cell = community.superview;
-    UIView *row = cell.superview;
-    if (!cell || !row) return;
+/// 找新结构底栏（HXStockDetailBottomToolbarsView 里的集合视图）。可能有多个详情页/多页缓存，
+/// 只处理中心点确实落在屏幕内的那条，避免改到横向翻页里离屏页面上的底栏。
++ (void)ensureToolbar:(UIWindow *)key {
+    NSMutableArray<UICollectionView *> *cvs = [NSMutableArray array];
+    THSXCollectToolbars(key, 0, cvs);
+    UICollectionView *best = nil;
+    for (UICollectionView *cv in cvs) {
+        CGPoint c = [cv convertPoint:CGPointMake(CGRectGetMidX(cv.bounds),
+                                                 CGRectGetMidY(cv.bounds))
+                              toView:key];
+        if (!CGRectContainsPoint(key.bounds, c)) continue;
+        [self layoutToolbar:cv];
+        if (!best) best = cv;
+    }
+    gToolbarCV = best;
+}
 
-    gRow = row;
-    gCommunityCell = cell;
-    [self attachLayoutHookToRow:row];
-    [self relayoutRow:row communityCell:cell];
+static const void *kTHSXToolbarTouchedKey = &kTHSXToolbarTouchedKey;
+
++ (void)layoutToolbar:(UICollectionView *)cv {
+    if (!cv || !cv.window) return;
+
+    NSMutableArray<UICollectionViewCell *> *cells = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (UICollectionViewCell *c in cv.visibleCells) {
+        if (![seen containsObject:c]) {
+            [seen addObject:c];
+            [cells addObject:c];
+        }
+    }
+    THSXCollectToolbarCells(cv, 0, cells, seen);
+    if (cells.count == 0) return;
+
+    NSMutableArray<UICollectionViewCell *> *shown = [NSMutableArray array];
+    NSInteger hiddenTargets = 0;
+    for (UICollectionViewCell *cell in cells) {
+        if (THSXViewHasTargetTitle(cell, 0)) {
+            hiddenTargets++;
+            objc_setAssociatedObject(cell, kTHSXHiddenToolbarCellKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            if (!cell.hidden) {
+                cell.hidden = YES;
+                THSXLog(@"STOCK 详情页底栏：已隐藏「社区/买期货」");
+            }
+        } else {
+            if (objc_getAssociatedObject(cell, kTHSXHiddenToolbarCellKey)) {
+                // 格子被 App 复用成了别的按钮：恢复显示，避免这个按钮凭空消失
+                objc_setAssociatedObject(cell, kTHSXHiddenToolbarCellKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                cell.hidden = NO;
+            }
+            [shown addObject:cell];
+        }
+    }
+
+    BOOL wasTouched = [objc_getAssociatedObject(cv, kTHSXToolbarTouchedKey) boolValue];
+    if (hiddenTargets == 0 && !wasTouched) return;   // 不含目标按钮的底栏原样不动
+    if (shown.count == 0) return;
+    objc_setAssociatedObject(cv, kTHSXToolbarTouchedKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+
+    [shown sortUsingComparator:^NSComparisonResult(id a, id b) {
+        CGFloat ax = ((UIView *)a).frame.origin.x, bx = ((UIView *)b).frame.origin.x;
+        if (ax < bx) return NSOrderedAscending;
+        if (ax > bx) return NSOrderedDescending;
+        return NSOrderedSame;
+    }];
+
+    CGFloat totalW = cv.bounds.size.width;
+    if (totalW < 20) return;
+    CGFloat cellH = cv.bounds.size.height > 10 ? cv.bounds.size.height : 44;
+    CGFloat cellW = totalW / (CGFloat)shown.count;
+
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for (NSUInteger i = 0; i < shown.count; i++) {
+        UICollectionViewCell *cell = shown[i];
+        CGRect want = CGRectMake(cellW * (CGFloat)i, 0, cellW, cellH);
+        CGFloat oldW = cell.frame.size.width;
+        if (!CGRectEqualToRect(cell.frame, want)) cell.frame = want;
+        if (fabs(oldW - cellW) > 0.5) THSXReflowToolbarCell(cell, oldW, cellW);
+    }
+    [CATransaction commit];
 }
 
 + (void)startWatching {
@@ -191,6 +360,10 @@ static BOOL THSXBarIsOnTop(UIWindow *key) {
                 UIView *cell = gCommunityCell;
                 if (row && cell && row.window) {
                     [self relayoutRow:row communityCell:cell];
+                }
+                UICollectionView *cv = gToolbarCV;
+                if (cv && cv.window) {
+                    [self layoutToolbar:cv];
                 }
             });
             dispatch_resume(fast);
