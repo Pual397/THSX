@@ -4,13 +4,15 @@
 
 ---
 
-## v1.17.0 (板块指数详情页底栏：去掉「社区」「买期货」)
+## v1.17.0 (板块指数详情页底栏去按钮 + 详情页底部空白根因修复)
 
-**两个壳同步生效（未推送构建，等空白异常一并处理）**
+**两个壳同步生效**
 
 - 板块指数详情页的底栏是另一套结构：`HXStockDetailBottomToolbarsView` 里的 `UICollectionView`（格子 `HXBottomToolbarCell` / `HXBottomToolbarAnimationCell`，按钮是 `UILabel` 而不是老的 `UIButton`）。之前只处理老结构，所以这套底栏上的「社区」「买期货」还在。
 - `THSXStockBar` 新增对新结构的处理：按标题隐藏「社区」「买期货」格子，剩余格子（买指数 / 加自选 / 功能等）按底栏宽度均分，格内图标和标题同步重新居中；格子被 App 复用成别的按钮时自动恢复显示，不会误伤。
 - 老结构（股票详情页的 `UIButton` 底栏）逻辑原样保留。
+- **详情页底部偶发空白根因**：`THSXTab` 为了避开透明主底栏，每 0.8s 给 tab 页面里所有高滚动容器补 `contentInset.bottom = 83`。详情页（pushed 在 nav 栈里）也在这个遍历范围内，其中外层横滑分页容器 `HXCollectionBaseView`（80 页股票横滑）被塞了 83pt 底边距；App 的布局把整屏高的 cell 在「bounds 高 − 83 = 849」的可视区里垂直居中，于是整页上移 83/2 ≈ 42pt（现场实测底栏容器从 y=854 变 y=812、距屏底 76pt、底部露出 42pt 白色空白）。
+- 修复：导航栈 push 了子页面时不再给这棵视图树补主底栏余量（这些页面 App 本来就会隐藏主底栏）；另外 `applyBottomInsetIn` 跳过横向翻页容器（内容比 bounds 宽，或 `UICollectionViewFlowLayout.scrollDirection == Horizontal`）。
 - 版本号 1.17.0。
 
 ## v1.16.0 (diag 新增详情页底部空白探针)

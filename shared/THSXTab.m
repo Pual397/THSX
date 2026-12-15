@@ -21,6 +21,8 @@ static NSTimeInterval gStartTime = 0;
 + (UIView *)tabBarViewOf:(UIViewController *)tabVC;
 + (void)clearBarBackground:(UIView *)bar;
 + (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth;
++ (BOOL)isHorizontalPager:(UIScrollView *)sv;
++ (BOOL)isPushedNav:(UIViewController *)vc;
 + (void)applyContentInsetFor:(UITabBarController *)tc;
 + (void)installSwipeOnBar:(UIView *)bar;
 + (void)onSwipe:(UISwipeGestureRecognizer *)g;
@@ -210,12 +212,28 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     }
 }
 
+/// 横向翻页容器（详情页的 80 页股票横滑容器、行情页 7 页横滑容器等）：
+/// 它们的 cell 撑满整屏，给它们加 contentInset.bottom 会让 App 的布局把整页在缩小后的
+/// 可视区里垂直居中，整页上移 inset/2（83/2≈42pt），底部露出一条 homebar 高度的空白。
++ (BOOL)isHorizontalPager:(UIScrollView *)sv {
+    if (!sv) return NO;
+    if (sv.contentSize.width > sv.bounds.size.width + 20.0) return YES;
+    if ([sv isKindOfClass:[UICollectionView class]]) {
+        id layout = ((UICollectionView *)sv).collectionViewLayout;
+        if ([layout isKindOfClass:[UICollectionViewFlowLayout class]] &&
+            ((UICollectionViewFlowLayout *)layout).scrollDirection == UICollectionViewScrollDirectionHorizontal) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
 + (void)applyBottomInsetIn:(UIView *)view barHeight:(CGFloat)barH depth:(NSInteger)depth {
     if (!view || depth > 10) return;
     if ([view isKindOfClass:[UIScrollView class]]) {
         UIScrollView *sv = (UIScrollView *)view;
-        // 只处理页面主滚动视图，跳过横向小轮播
-        if (sv.bounds.size.height > 200) {
+        // 只处理页面主滚动视图，跳过横向轮播/横向翻页容器
+        if (sv.bounds.size.height > 200 && ![self isHorizontalPager:sv]) {
             if (sv.contentInset.bottom < barH) {
                 UIEdgeInsets in = sv.contentInset;
                 in.bottom = barH;
@@ -233,6 +251,19 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     }
 }
 
++ (BOOL)isPushedNav:(UIViewController *)vc {
+    if (!vc) return NO;
+    NSArray *vcs = nil;
+    if ([vc isKindOfClass:[UINavigationController class]]) {
+        vcs = ((UINavigationController *)vc).viewControllers;
+    } else if ([vc respondsToSelector:@selector(viewControllers)]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id r = fn(vc, @selector(viewControllers));
+        if ([r isKindOfClass:[NSArray class]]) vcs = (NSArray *)r;
+    }
+    return vcs.count > 1;
+}
+
 + (void)applyContentInsetFor:(UITabBarController *)tc {
     UIView *bar = [self tabBarViewOf:tc];
     CGFloat barH = (bar && bar.bounds.size.height > 20) ? bar.bounds.size.height : 0;
@@ -246,6 +277,9 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     }
     for (UIViewController *vc in targets) {
         if (!vc.isViewLoaded) continue;
+        // 导航栈里 push 了详情页等子页面时跳过：App 在这些页面会自己把主底栏隐藏，
+        // 不需要给它们补 83pt 余量；而且这些页面里有横滑分页容器，加 inset 会把整页顶上去。
+        if ([self isPushedNav:vc]) continue;
         [self applyBottomInsetIn:vc.view barHeight:barH depth:0];
     }
 }
