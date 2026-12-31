@@ -379,7 +379,7 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
-#pragma mark - 左侧分组抽屉（编辑态并列图钉永久置顶 + 浏览态自适应双列）
+#pragma mark - 左侧分组抽屉（编辑态并列图钉永久置顶；不篡改原生 UITableView 行数/Cell）
 
 %hook _TtC11HXWatchList42GroupDrawerStockGroupEditableTableViewCell
 
@@ -395,57 +395,6 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 - (void)updateAllWatchListGroups:(id)groups {
     id sorted = [THSXGroupDrawer reorderGroupsPayload:groups forDrawerVC:(UIViewController *)self];
     %orig(sorted);
-}
-
-- (void)handleEventFromDrawerDidOpenNotification:(id)noti {
-    [THSXGroupDrawer invalidateLayoutForDrawerVC:(UIViewController *)self];
-    %orig;
-}
-
-- (void)quitEditModeAndRemoveAlertView {
-    [THSXGroupDrawer invalidateLayoutForDrawerVC:(UIViewController *)self];
-    %orig;
-}
-
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    NSInteger origCount = %orig;
-    return [THSXGroupDrawer visualRowCountForDrawerVC:(UIViewController *)self
-                                            tableView:tableView
-                                              section:section
-                                            origCount:origCount];
-}
-
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return [THSXGroupDrawer cellForDrawerVC:(UIViewController *)self
-                                  tableView:tableView
-                                  indexPath:indexPath
-                                  origBlock:^UITableViewCell *(NSIndexPath *origIP) {
-        return %orig(tableView, origIP);
-    }
-                                selectBlock:^(NSIndexPath *origIP) {
-        [(id<UITableViewDelegate>)self tableView:tableView didSelectRowAtIndexPath:origIP];
-    }];
-}
-
-- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
-    return [THSXGroupDrawer heightForDrawerVC:(UIViewController *)self
-                                    tableView:tableView
-                                    indexPath:indexPath
-                                   origHeight:^CGFloat(NSIndexPath *origIP) {
-        return %orig(tableView, origIP);
-    }];
-}
-
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    BOOL handled = [THSXGroupDrawer handleDidSelectForDrawerVC:(UIViewController *)self
-                                                     tableView:tableView
-                                                     indexPath:indexPath
-                                                   selectBlock:^(NSIndexPath *origIP) {
-        %orig(tableView, origIP);
-    }];
-    if (!handled) {
-        %orig;
-    }
 }
 
 %end
