@@ -681,6 +681,93 @@ static UIButton *THSXFindButtonIn(UIView *root, NSInteger depth) {
     return YES;
 }
 
+static UILabel *THSXFindExactTopLabel(UIView *root, NSString *text, UIWindow *win, NSInteger depth) {
+    if (!root || root.hidden || root.alpha < 0.05 || depth > 28) return nil;
+    if ([root isKindOfClass:[UILabel class]]) {
+        NSString *t = ((UILabel *)root).text;
+        if (t.length && [t isEqualToString:text]) {
+            CGRect r = [root convertRect:root.bounds toView:win];
+            if (r.size.width > 10 && r.size.height > 8 && r.origin.y >= 20 && r.origin.y < 240) {
+                return (UILabel *)root;
+            }
+        }
+    }
+    for (UIView *sub in root.subviews) {
+        UILabel *r = THSXFindExactTopLabel(sub, text, win, depth + 1);
+        if (r) return r;
+    }
+    return nil;
+}
+
++ (BOOL)tryTapTopSubTab:(NSString *)title {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return NO;
+    UILabel *label = THSXFindExactTopLabel(key, title, key, 0);
+    if (!label) return NO;
+
+    UIView *item = label;
+    NSInteger guard = 0;
+    while (item && guard++ < 8) {
+        NSString *name = NSStringFromClass([item class]);
+        if ([name containsString:@"ItemView"] || [name containsString:@"Cell"]) break;
+        item = item.superview;
+    }
+    UIButton *btn = THSXFindButtonIn(item ?: label, 0);
+    if (btn) {
+        [btn sendActionsForControlEvents:UIControlEventTouchUpInside];
+        THSXLog(@"已点击顶部子标签「%@」（btn=%@）", title, NSStringFromClass([btn class]));
+        return YES;
+    }
+    UIView *p = label;
+    NSInteger g2 = 0;
+    while (p && g2++ < 8) {
+        if ([p isKindOfClass:[UIControl class]]) {
+            [(UIControl *)p sendActionsForControlEvents:UIControlEventTouchUpInside];
+            THSXLog(@"已点击顶部子标签「%@」（control=%@）", title, NSStringFromClass([p class]));
+            return YES;
+        }
+        p = p.superview;
+    }
+    // 部分自选子标签是 UICollectionViewCell，走 collectionView didSelectItemAtIndexPath
+    UIView *cell = label;
+    NSInteger g3 = 0;
+    while (cell && g3++ < 8) {
+        if ([cell isKindOfClass:[UICollectionViewCell class]]) {
+            UIView *cv = cell.superview;
+            while (cv && ![cv isKindOfClass:[UICollectionView class]]) cv = cv.superview;
+            if ([cv isKindOfClass:[UICollectionView class]]) {
+                UICollectionView *coll = (UICollectionView *)cv;
+                NSIndexPath *ip = [coll indexPathForCell:(UICollectionViewCell *)cell];
+                if (ip && [coll.delegate respondsToSelector:@selector(collectionView:didSelectItemAtIndexPath:)]) {
+                    [coll selectItemAtIndexPath:ip animated:NO scrollPosition:UICollectionViewScrollPositionNone];
+                    [coll.delegate collectionView:coll didSelectItemAtIndexPath:ip];
+                    THSXLog(@"已选中顶部子标签「%@」（collectionView=%@）", title, NSStringFromClass([coll class]));
+                    return YES;
+                }
+            }
+            break;
+        }
+        cell = cell.superview;
+    }
+    return NO;
+}
+
++ (void)jumpToZiXuanGuOnLaunch {
+    static BOOL launched = NO;
+    if (launched || THSXDisabled()) return;
+    launched = YES;
+
+    __block BOOL done = NO;
+    NSArray<NSNumber *> *delays = @[@0.35, @0.8, @1.4, @2.2];
+    for (NSNumber *d in delays) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            if (done) return;
+            if ([self tryTapTopSubTab:@"自选股"]) done = YES;
+        });
+    }
+}
+
 + (void)jumpToHoldings {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIWindow *key = THSXKeyWindow();

@@ -16,6 +16,7 @@
 + (void)show;
 + (void)hide;
 + (void)jumpToHoldings;
++ (void)jumpToZiXuanGuOnLaunch;
 + (CGFloat)tabBarHeight;
 
 #if THSX_DIAG

@@ -5,6 +5,7 @@
 
 #import "THSXTab.h"
 #import "THSXCore.h"
+#import "THSXTools.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -482,6 +483,7 @@ static BOOL gStartupGuardScheduled = NO;
         gStartupGuardScheduled = YES;
         // 同花顺启动后 0.3~1.5s 内可能自行恢复上次 Tab，这里在冷启动短窗口补 3 次校验（不常驻）
         [self forceSelectZiXuanOn:tc];
+        [THSXTools jumpToZiXuanGuOnLaunch];
         __weak UITabBarController *weakTC = tc;
         NSArray<NSNumber *> *delays = @[@0.25, @0.7, @1.3];
         for (NSNumber *d in delays) {
