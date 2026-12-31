@@ -16,7 +16,6 @@ static UIViewController *gSheetHost = nil;
 static UIView *gSheetView = nil;
 static __weak UIView *gGestureView = nil;
 static UIViewController *gWarmHomeVC = nil;
-static dispatch_source_t gWatchTimer = nil;
 
 #pragma mark - 前置声明
 
@@ -79,28 +78,79 @@ static void THSXLoadLocalProfile(void) {
     fn((id)cls, selLoad);
 }
 
-static void THSXWarmUpHomeData(void) {
-    static BOOL warmed = NO;
-    if (warmed) return;
-    warmed = YES;
+static BOOL THSXGridCacheHasData(void) {
+    id mgr = THSXCacheManager();
+    if (!mgr) return NO;
+    SEL selEmpty = NSSelectorFromString(@"isDataEmpty");
+    if ([mgr respondsToSelector:selEmpty]) {
+        BOOL (*fn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+        if (fn(mgr, selEmpty)) return NO;
+    }
+    SEL selShow = NSSelectorFromString(@"getMyShowAppArr");
+    if ([mgr respondsToSelector:selShow]) {
+        id (*fn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
+        id arr = fn(mgr, selShow);
+        if ([arr isKindOfClass:[NSArray class]] && [(NSArray *)arr count] > 0) return YES;
+    }
+    @try {
+        id arr = [mgr valueForKey:@"myAppArr"];
+        if ([arr isKindOfClass:[NSArray class]] && [(NSArray *)arr count] > 0) return YES;
+    } @catch (NSException *e) {}
+    return NO;
+}
+
+/// 纯数据层预热：只读本地配置与云端宫格列表，不实例化首页 VC（启动期零首页渲染）
+static void THSXWarmUpGridDataLight(void) {
+    static BOOL lightWarmed = NO;
+    if (lightWarmed) return;
+    lightWarmed = YES;
 
     THSXLoadLocalProfile();
 
     Class cacheCls = NSClassFromString(@"HXFeedAppCloudCacheManager");
     if (cacheCls) {
+        SEL selUpd = NSSelectorFromString(@"updateLocalFileIfNeeded");
+        if ([cacheCls respondsToSelector:selUpd]) {
+            ((void (*)(id, SEL))objc_msgSend)((id)cacheCls, selUpd);
+        }
         id mgr = THSXCacheManager();
         SEL selCheck = NSSelectorFromString(@"checkMyAppState");
         if (mgr && [mgr respondsToSelector:selCheck]) {
-            void (*fn)(id, SEL) = (void (*)(id, SEL))objc_msgSend;
-            fn(mgr, selCheck);
+            ((void (*)(id, SEL))objc_msgSend)(mgr, selCheck);
         }
     }
 
-    Class cls = NSClassFromString(@"_TtC13HXAMFrontPage38HXHomePageRegisteredUserViewController");
-    if (!cls) {
-        THSXLog(@"找不到首页 VC，无法预热");
-        return;
+    Class storeCls = NSClassFromString(@"HXFeedAppCloudStoreService");
+    if (storeCls) {
+        SEL selShared = NSSelectorFromString(@"shareInstance");
+        if ([storeCls respondsToSelector:selShared]) {
+            id store = ((id (*)(id, SEL))objc_msgSend)((id)storeCls, selShared);
+            if (store) {
+                SEL selDef = NSSelectorFromString(@"loadDefaultConfig");
+                if ([store respondsToSelector:selDef]) {
+                    ((void (*)(id, SEL))objc_msgSend)(store, selDef);
+                }
+                SEL selDl = NSSelectorFromString(@"downloadMyAppIds");
+                if ([store respondsToSelector:selDl]) {
+                    ((void (*)(id, SEL))objc_msgSend)(store, selDl);
+                }
+            }
+        }
     }
+    THSXLog(@"宫格纯数据预热完成（hasData=%d）", THSXGridCacheHasData() ? 1 : 0);
+}
+
+/// 仅在用户真正长按「行情」且纯数据预热仍为空时，按需触发一次首页 VC 兜底
+static void THSXWarmUpHomeVCFallbackIfNeeded(void) {
+    THSXWarmUpGridDataLight();
+    if (THSXGridCacheHasData()) return;
+
+    static BOOL vcWarmed = NO;
+    if (vcWarmed) return;
+    vcWarmed = YES;
+
+    Class cls = NSClassFromString(@"_TtC13HXAMFrontPage38HXHomePageRegisteredUserViewController");
+    if (!cls) return;
     id (*allocFn)(id, SEL) = (id (*)(id, SEL))objc_msgSend;
     id obj = allocFn((id)cls, @selector(alloc));
     SEL selInit = @selector(init);
@@ -114,21 +164,15 @@ static void THSXWarmUpHomeData(void) {
     if ([vc respondsToSelector:@selector(viewDidAppear:)]) [vc viewDidAppear:NO];
     gWarmHomeVC = vc;
 
-    // 预热只是为了让 App 自己的加载器跑一遍（viewDidLoad/viewWillAppear 里发请求），
-    // 数据落到 HXFeedAppCloudCacheManager 后这个 VC 就没用了。持有它等于让它整棵视图树常驻内存，
-    // 所以 60s 后释放（留足余量给首屏那几个请求）。
     __weak UIViewController *weakVC = vc;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(60 * NSEC_PER_SEC)),
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
         if (gWarmHomeVC == weakVC) {
             gWarmHomeVC = nil;
-            THSXLog(@"预热首页 VC 已释放");
+            THSXLog(@"按需兜底首页 VC 已释放");
         }
     });
-
-    id mgr = THSXCacheManager();
-    id arr = [mgr valueForKey:@"myAppArr"];
-    THSXLog(@"首页已预热，我的应用=%ld", (long)([arr isKindOfClass:[NSArray class]] ? [arr count] : -1));
+    THSXLog(@"宫格缓存为空，已按需触发首页 VC 兜底");
 }
 
 #pragma mark - 主题（按页面最大不透明背景的亮度判断）
@@ -370,22 +414,13 @@ static UIColor *THSXSheetDimColor(void) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (gWatchTimer) return;
-            gWatchTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            dispatch_source_set_timer(gWatchTimer,
-                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                                      (uint64_t)(1.5 * NSEC_PER_SEC),
-                                      (uint64_t)(0.3 * NSEC_PER_SEC));
-            dispatch_source_set_event_handler(gWatchTimer, ^{
-                [self ensureGestureInstalled];
-            });
-            dispatch_resume(gWatchTimer);
             [self installGridLayoutHook];
             [self ensureGestureInstalled];
         });
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+        // 延迟到首屏稳定后做一次纯数据层预热（不建首页 VC、不占冷启动主线程）
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
-            THSXWarmUpHomeData();
+            THSXWarmUpGridDataLight();
         });
     });
 }
@@ -394,7 +429,7 @@ static UIColor *THSXSheetDimColor(void) {
 
 + (UIView *)itemViewAtPoint:(CGPoint)point inView:(UIView *)view from:(UIView *)bar depth:(NSInteger)depth {
     if (!view || depth > 8) return nil;
-    NSString *name = THSXNameOf(view);
+    NSString *name = NSStringFromClass([view class]);
     if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
         CGPoint local = [view convertPoint:point fromView:bar];
         if (CGRectContainsPoint(view.bounds, local)) return view;
@@ -431,12 +466,8 @@ static UIColor *THSXSheetDimColor(void) {
     return nil;
 }
 
-+ (void)ensureGestureInstalled {
-    UIWindow *key = THSXKeyWindow();
-    if (!key) return;
-    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
-    if (!tabVC) return;
-
++ (void)ensureGestureInstalledOnTabController:(UIViewController *)tabVC {
+    if (THSXDisabled() || !tabVC) return;
     UIView *bar = nil;
     SEL sel = NSSelectorFromString(@"tabView");
     if ([tabVC respondsToSelector:sel]) {
@@ -444,7 +475,7 @@ static UIColor *THSXSheetDimColor(void) {
         bar = fn(tabVC, sel);
     }
     if (![bar isKindOfClass:[UIView class]] || bar.bounds.size.height < 20) bar = tabVC.view;
-    if (gGestureView == bar) return;
+    if (!bar || gGestureView == bar) return;
 
     UILongPressGestureRecognizer *lp =
         [[UILongPressGestureRecognizer alloc] initWithTarget:[THSXTools shared]
@@ -454,6 +485,13 @@ static UIColor *THSXSheetDimColor(void) {
     [bar addGestureRecognizer:lp];
     gGestureView = bar;
     THSXLog(@"长按手势已装在 %@", THSXNameOf(bar));
+}
+
++ (void)ensureGestureInstalled {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return;
+    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    [self ensureGestureInstalledOnTabController:tabVC];
 }
 
 + (instancetype)shared {
@@ -519,6 +557,7 @@ static UIColor *THSXSheetDimColor(void) {
 + (void)buildSheetWindow {
     if (gToolsWindow) return;
     [self installGridLayoutHook];
+    THSXWarmUpHomeVCFallbackIfNeeded();
 
     UIWindow *key = THSXKeyWindow();
     if (!key) return;
@@ -660,11 +699,13 @@ static UIButton *THSXFindButtonIn(UIView *root, NSInteger depth) {
             }
         }
 
-        NSArray<NSNumber *> *delays = @[@0.35, @0.8, @1.4, @2.2];
+        __block BOOL done = NO;
+        NSArray<NSNumber *> *delays = @[@0.25, @0.6, @1.1, @1.8];
         for (NSNumber *d in delays) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{
-                [self tryTapHoldingsItem];
+                if (done) return;
+                if ([self tryTapHoldingsItem]) done = YES;
             });
         }
     });

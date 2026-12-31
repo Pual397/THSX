@@ -11,10 +11,16 @@
 #import "THSXStockBar.h"
 #import "THSXHQ.h"
 #import "THSXWeb.h"
+#import "THSXSpeed.h"
 
 #pragma mark - App 私有类声明（只为编译期类型）
 
 @interface HXStockDetailBottomMenuViewController : UIViewController
+@end
+
+@interface HXStockDetailBottomToolbarsView : UIView
+- (id)initWithConfigItems:(NSArray *)items;
+- (void)setConfigItems:(NSArray *)items;
 @end
 
 @interface HSBottomMenuViewController : UIViewController
@@ -30,6 +36,7 @@
 - (void)updateTabbar;
 - (BOOL)hx_customTabBarActive;
 - (void)hx_selectTabAtIndex:(long)index;
+- (void)hx_layoutCustomTabBar;
 @end
 
 @interface HXFeedAppCloudCacheManager : NSObject
@@ -61,6 +68,36 @@
 
 %hook TabBarControllerEx
 
+- (void)viewDidLoad {
+    %orig;
+    [THSXTab onTabControllerReady:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    %orig;
+    [THSXTab onTabControllerReady:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+}
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [THSXTab onTabControllerLayout:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+}
+
+- (void)hx_layoutCustomTabBar {
+    %orig;
+    [THSXTab onTabControllerLayout:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+}
+
+- (void)updateTabbar {
+    %orig;
+    [THSXTab onTabControllerLayout:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+}
+
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
     NSUInteger n = self.viewControllers.count;
     if (n == 0) {
@@ -84,6 +121,7 @@
 
     %orig;
     [THSXTools hide];
+    [THSXWeb setHQActive:[THSXTab isCurrentTabContaining:@"行情"]];
 }
 
 - (void)hx_selectTabAtIndex:(long)index {
@@ -153,14 +191,44 @@
 %end
 
 
-#pragma mark - 股票详情页底栏（隐藏社区 + 均分）
+#pragma mark - 股票详情页底栏（数据源过滤 + 事件驱动均分，零定时器）
 
-// App 每次布局都会重排底栏格子，所以在它的布局方法之后再写一次
+%hook HXStockDetailBottomToolbarsView
+
+- (id)initWithConfigItems:(NSArray *)items {
+    return %orig([THSXStockBar filterConfigItems:items]);
+}
+
+- (void)setConfigItems:(NSArray *)items {
+    %orig([THSXStockBar filterConfigItems:items]);
+}
+
+- (void)layoutSubviews {
+    %orig;
+    [THSXStockBar layoutToolbarView:self];
+}
+
+%end
+
+%hook HXStockDetailBottomMenuViewController
+
+- (void)viewDidLayoutSubviews {
+    %orig;
+    [THSXStockBar applyLayoutInView:self.view];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [THSXStockBar applyLayoutInView:self.view];
+}
+
+%end
+
 %hook HXStockDetailBottomToolViewController
 
 - (void)viewDidLayoutSubviews {
     %orig;
-    [THSXStockBar applyLayout];
+    [THSXStockBar applyLayoutInView:self.view];
 }
 
 %end
@@ -169,12 +237,176 @@
 
 - (void)viewWillAppear:(BOOL)animated {
     %orig;
-    [THSXStockBar applyLayout];
+    [THSXStockBar applyLayoutInView:self.view];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
     %orig;
-    [THSXStockBar applyLayout];
+    [THSXStockBar applyLayoutInView:self.view];
+}
+
+%end
+
+#pragma mark - 宿主提速（跳过开屏/页面广告、拦截隐藏首页预加载、关闭卡顿抓栈与广告埋点）
+
+%hook HXKaiPingAdManager
+
+- (BOOL)needToShowAd {
+    if ([THSXSpeed blockAds]) return NO;
+    return %orig;
+}
+
+- (BOOL)isShowKaiPingAd {
+    if ([THSXSpeed blockAds]) return NO;
+    return %orig;
+}
+
+- (void)showKaiPingAd {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
+- (void)checkAD {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
+%end
+
+%hook HXAdvertisingManager
+
+- (void)requestAdWhenTradeTabClicked {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
+- (void)checkAndDownloadPicImageAtPosition:(id)position {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
+- (void)checkAndDownloadPicImageAtPosition:(id)position extend:(id)extend {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
++ (void)sendADLogWithADModel:(id)model actionType:(long long)type {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADLogWithADModel:(id)model actionType:(long long)type extDic:(id)ext {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADLogWithAdtype:(id)adtype adId:(id)adId actionType:(long long)type {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADLogWithAdtype:(id)adtype adId:(id)adId actionType:(long long)type extDic:(id)ext {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+%end
+
+%hook HXHomePageBigImageAdViewController
+
+- (void)loadAdDataWithShouldDownloadPic:(BOOL)download {
+    if ([THSXSpeed blockAds]) return;
+    %orig;
+}
+
+%end
+
+%hook HXAdViewManager
+
+- (BOOL)stockInfoSatisfiedADCondition {
+    if ([THSXSpeed blockAds]) return NO;
+    return %orig;
+}
+
+%end
+
+%hook HXHomePagePreLoadRequest
+
+- (void)getPreLoadData {
+    if ([THSXSpeed blockHomePreload]) return;
+    %orig;
+}
+
+- (void)regetPreLoadData {
+    if ([THSXSpeed blockHomePreload]) return;
+    %orig;
+}
+
+- (BOOL)checkNeedPreLoadHomePageData:(id)arg {
+    if ([THSXSpeed blockHomePreload]) return NO;
+    return %orig;
+}
+
+%end
+
+%hook HXAPMHangMonitor
+
+- (void)startHangMonitor {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+- (void)onStart:(id)arg {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+%end
+
+%hook HXAPMEventMonitor
+
+- (void)onEventModule:(id)module eventId:(id)eventId infoDict:(id)dict {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+- (void)onEventModule:(id)module eventId:(id)eventId anyTypeInfoDict:(id)dict {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+- (void)recordEventWithModuleName:(id)module eventName:(id)name {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+- (void)recordEventWithEventInfo:(id)info {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
+%end
+
+%hook SendAdvertisementStat
+
++ (void)sendADStatWithId:(id)adId andClickType:(id)type {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADStatWithId:(id)adId andClickType:(id)type recinfo:(id)rec {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADStatWithId:(id)adId andClickType:(id)type clickseat:(id)seat {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
+}
+
++ (void)sendADMStatWithId:(id)adId andClickType:(id)type recinfo:(id)rec {
+    if ([THSXSpeed blockAPM]) return;
+    %orig;
 }
 
 %end
@@ -184,8 +416,7 @@
 %ctor {
     @autoreleasepool {
         NSLog(@"[THSX] clean %@ loaded", THSX_VERSION);
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
+        dispatch_async(dispatch_get_main_queue(), ^{
             [THSXTab startDefaultTabWatching];
             [THSXTools startWatching];
             [THSXStockBar startWatching];

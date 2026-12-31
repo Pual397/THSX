@@ -9,9 +9,8 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-static dispatch_source_t gTabTimer = nil;
 static BOOL gDefaultTabApplied = NO;
-static NSTimeInterval gStartTime = 0;
+static __weak UITabBarController *gTabController = nil;
 
 @interface THSXTab ()
 + (NSString *)tabBarMode;
@@ -146,10 +145,14 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 
 #pragma mark - 只隐藏格子（不动 VC 数组）
 
+static BOOL THSXIsTabItemView(UIView *view) {
+    NSString *name = NSStringFromClass([view class]);
+    return [name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"];
+}
+
 + (void)applyVisibilityIn:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 4) return;
-    NSString *name = THSXNameOf(view);
-    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+    if (THSXIsTabItemView(view)) {
         NSString *title = THSXLabelTextIn(view, 0);
         BOOL keep = THSXTitleMatches(title ?: @"", [self keepTitles]);
         if (view.hidden == keep) {
@@ -164,9 +167,13 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 }
 
 + (void)applyTabBarItemVisibility {
-    UIWindow *key = THSXKeyWindow();
-    if (!key) return;
-    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+    UIViewController *tabVC = gTabController;
+    if (!tabVC) {
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return;
+        tabVC = THSXFindTabController(key.rootViewController, 0);
+        if ([tabVC isKindOfClass:[UITabBarController class]]) gTabController = (UITabBarController *)tabVC;
+    }
     if (!tabVC) return;
     UIView *bar = [self tabBarViewOf:tabVC];
     if (!bar) return;
@@ -176,17 +183,23 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 #pragma mark - 底栏外观（透明 / 全隐藏）
 
 + (NSString *)tabBarMode {
+    static NSString *cached = nil;
+    static NSTimeInterval cachedAt = 0;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (cached && now - cachedAt < 2.0) return cached;
+
     NSString *path = [THSXConfigDir() stringByAppendingPathComponent:@"tabbar.txt"];
     NSString *s = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:NULL];
     s = [[s stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
-    if (!s.length) return @"hidden";
-    return s;
+    if (!s.length) s = @"hidden";
+    cached = [s copy];
+    cachedAt = now;
+    return cached;
 }
 
 + (BOOL)containsTabItem:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 4) return NO;
-    NSString *name = THSXNameOf(view);
-    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) return YES;
+    if (THSXIsTabItemView(view)) return YES;
     for (UIView *sub in view.subviews) {
         if ([self containsTabItem:sub depth:depth + 1]) return YES;
     }
@@ -196,8 +209,7 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 /// 把格子的图标/文字藏起来，但格子本身继续可点（UIControl 不动）
 + (void)setItemContentHidden:(BOOL)hidden inView:(UIView *)view depth:(NSInteger)depth {
     if (!view || depth > 4) return;
-    NSString *name = THSXNameOf(view);
-    if ([name containsString:@"TabBarItemView"] || [name containsString:@"CustomTabBarItemView"]) {
+    if (THSXIsTabItemView(view)) {
         if (hidden && view.backgroundColor && ![view.backgroundColor isEqual:[UIColor clearColor]]) {
             view.backgroundColor = [UIColor clearColor];   // 选中态底色也一起清掉
         }
@@ -285,12 +297,20 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 }
 
 + (void)applyTabBarAppearance {
+    UIViewController *tabVC = gTabController;
+    if (!tabVC) {
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return;
+        tabVC = THSXFindTabController(key.rootViewController, 0);
+        if ([tabVC isKindOfClass:[UITabBarController class]]) gTabController = (UITabBarController *)tabVC;
+    }
+    if (!tabVC) return;
+    [self applyTabBarAppearanceFor:tabVC];
+}
+
++ (void)applyTabBarAppearanceFor:(UIViewController *)tabVC {
     NSString *mode = [self tabBarMode];
     if ([mode isEqualToString:@"normal"]) return;
-
-    UIWindow *key = THSXKeyWindow();
-    if (!key) return;
-    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
     if (!tabVC) return;
 
     UIView *bar = [self tabBarViewOf:tabVC];
@@ -425,32 +445,60 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
     return -1;
 }
 
-#pragma mark - 默认页
+#pragma mark - 默认页与事件驱动（无常驻定时器）
 
-+ (void)applyDefaultTabIfNeeded {
-    if (gDefaultTabApplied) return;
-    if (gStartTime > 0 && [NSDate timeIntervalSinceReferenceDate] - gStartTime > 12.0) {
-        gDefaultTabApplied = YES;
-        return;
-    }
-    UIWindow *key = THSXKeyWindow();
-    if (!key) return;
-    UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
-    if (![tabVC isKindOfClass:[UITabBarController class]]) return;
-
-    UITabBarController *tc = (UITabBarController *)tabVC;
++ (void)applyDefaultTabOn:(UITabBarController *)tc {
+    if (gDefaultTabApplied || !tc) return;
     NSArray<UIViewController *> *vcs = tc.viewControllers;
     if (vcs.count < 2) return;
 
     NSInteger idx = [self indexOfTabContaining:@"自选" in:vcs];
     if (idx < 0) return;
+    gDefaultTabApplied = YES;
     if ((NSInteger)tc.selectedIndex == idx) {
-        gDefaultTabApplied = YES;
-        THSXLog(@"TAB 已在自选页（index=%ld）", (long)idx);
+        THSXLog(@"TAB 首帧已在自选页（index=%ld）", (long)idx);
         return;
     }
     [tc setSelectedIndex:(NSUInteger)idx];
-    THSXLog(@"TAB 默认切到自选页（index=%ld）", (long)idx);
+    THSXLog(@"TAB 首帧直达自选页（index=%ld）", (long)idx);
+}
+
++ (void)onTabControllerReady:(UITabBarController *)tc {
+    if (THSXDisabled() || !tc) return;
+    gTabController = tc;
+    [self applyDefaultTabOn:tc];
+    [self onTabControllerLayout:tc];
+}
+
++ (void)onTabControllerLayout:(UITabBarController *)tc {
+    if (THSXDisabled() || !tc) return;
+    gTabController = tc;
+    if (!gDefaultTabApplied) [self applyDefaultTabOn:tc];
+    UIView *bar = [self tabBarViewOf:tc];
+    if (bar) [self applyVisibilityIn:bar depth:0];
+    [self applyTabBarAppearanceFor:tc];
+}
+
++ (BOOL)isCurrentTabContaining:(NSString *)keyword {
+    if (!keyword.length) return NO;
+    UITabBarController *tc = gTabController;
+    if (!tc) {
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return NO;
+        UIViewController *found = THSXFindTabController(key.rootViewController, 0);
+        if ([found isKindOfClass:[UITabBarController class]]) {
+            tc = (UITabBarController *)found;
+            gTabController = tc;
+        }
+    }
+    if (!tc) return NO;
+    UIViewController *sel = tc.selectedViewController;
+    if (!sel) return NO;
+    NSString *title = sel.tabBarItem.title ?: sel.title;
+    if (!title.length && [sel isKindOfClass:[UINavigationController class]]) {
+        title = ((UINavigationController *)sel).topViewController.title;
+    }
+    return [title isKindOfClass:[NSString class]] && [title containsString:keyword];
 }
 
 + (void)startWatching {
@@ -459,23 +507,15 @@ static NSString *THSXLabelTextIn(UIView *view, NSInteger depth) {
 }
 
 + (void)startDefaultTabWatching {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        dispatch_async(dispatch_get_main_queue(), ^{
-            gStartTime = [NSDate timeIntervalSinceReferenceDate];
-            if (gTabTimer) return;
-            gTabTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            dispatch_source_set_timer(gTabTimer,
-                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
-                                      (uint64_t)(0.8 * NSEC_PER_SEC),
-                                      (uint64_t)(0.1 * NSEC_PER_SEC));
-            dispatch_source_set_event_handler(gTabTimer, ^{
-                [self applyDefaultTabIfNeeded];
-                [self applyTabBarItemVisibility];
-                [self applyTabBarAppearance];
-            });
-            dispatch_resume(gTabTimer);
-        });
+    if (THSXDisabled()) return;
+    // 兜底执行一次（以防 TabBarControllerEx 已在注入前完成创建），之后完全由 hook 事件驱动
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return;
+        UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+        if ([tabVC isKindOfClass:[UITabBarController class]]) {
+            [self onTabControllerReady:(UITabBarController *)tabVC];
+        }
     });
 }
 

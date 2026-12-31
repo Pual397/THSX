@@ -21,8 +21,6 @@
 #import "THSXTab.h"
 #import <objc/runtime.h>
 
-static dispatch_source_t gHQTimer = nil;
-
 #if THSX_DIAG
 // 仅诊断包：记录安装过程，扫描报告的第 0 节会把它打出来
 static NSMutableArray<NSString *> *gInstallNotes = nil;
@@ -235,6 +233,7 @@ CGFloat THSXHQCollapseHeader(void) {
 + (void)sweep {
     if (THSXDisabled()) return;
     if (![self anyCleanEnabled]) return;
+    if (![THSXTab isCurrentTabContaining:@"行情"]) return;
     UIWindow *key = THSXKeyWindow();
     if (!key) return;
     [self sweepView:key depth:0];
@@ -245,22 +244,9 @@ CGFloat THSXHQCollapseHeader(void) {
         THSXLog(@"检测到 Documents/THSX/disable，全部清理不启用");
         return;
     }
-    THSXHQ_NOTE(@"纯巡检模式：不 hook 任何 App 方法（只隐藏 / 收高度 / 改 H5 占位）");
-    if (gHQTimer) return;
-
-    gHQTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-    if (!gHQTimer) return;
-    dispatch_source_set_timer(gHQTimer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.0 * NSEC_PER_SEC)),
-                              (uint64_t)(1.5 * NSEC_PER_SEC),
-                              (uint64_t)(0.2 * NSEC_PER_SEC));
-    dispatch_source_set_event_handler(gHQTimer, ^{
-        @autoreleasepool {
-            [self sweep];
-        }
-    });
-    dispatch_resume(gHQTimer);
-    THSXLog(@"HQ 巡检启动（清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
+    // 1.18.0: 移除 1.5s 常驻 gHQTimer，改为由 THSXWeb 在行情页激活时统一驱动（非行情页零扫描）
+    THSXHQ_NOTE(@"按需模式：仅在行情 Tab 激活时执行头部塌陷与 H5 占位收拢（非行情页零扫描）");
+    THSXLog(@"HQ 按需模式就绪（清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
 }
 
 @end

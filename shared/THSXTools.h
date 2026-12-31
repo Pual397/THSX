@@ -7,8 +7,11 @@
 
 @interface THSXTools : NSObject
 
-/// 安装底栏长按手势 + 预热宫格数据（可重复调用）
+/// 安装底栏长按手势 + 轻量宫格数据预热（可重复调用）
 + (void)startWatching;
+
+/// 事件驱动入口：由 TabBarControllerEx 布局回调直接安装长按手势（零轮询）
++ (void)ensureGestureInstalledOnTabController:(UIViewController *)tabVC;
 
 + (void)show;
 + (void)hide;

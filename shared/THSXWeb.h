@@ -17,8 +17,11 @@
 + (NSArray<NSString *> *)cleanTokens;
 + (BOOL)shouldClean:(NSString *)block;
 
-/// 启动巡检（可重复调用，内部只起一个定时器）
+/// 启动巡检（按当前是否在行情页自动启停，非行情页零唤醒）
 + (void)startWatching;
+
+/// Tab 切换通知：进入行情页时启动巡检，离开行情页时立即停掉定时器
++ (void)setHQActive:(BOOL)active;
 
 #if THSX_DIAG
 /// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）

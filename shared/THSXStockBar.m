@@ -12,8 +12,6 @@
 #import <objc/runtime.h>
 #import <math.h>
 
-static dispatch_source_t gBarTimer = nil;
-static dispatch_source_t gFastTimer = nil;
 static IMP gOrigRowLayout = NULL;
 static __weak UIView *gRow = nil;          // [70,0 360x44]
 static __weak UIView *gCommunityCell = nil; // [90,0 90x44]
@@ -94,7 +92,7 @@ static void THSXRowLayoutHook(id self, SEL _cmd);
     if (!row) return;
     static const void *kHookedKey = &kHookedKey;
     if (objc_getAssociatedObject(row, kHookedKey)) return;
-    if (![THSXNameOf(row) isEqualToString:@"UIView"]) return;   // 只处理普通 UIView 容器
+    if (![NSStringFromClass([row class]) isEqualToString:@"UIView"]) return;   // 只处理普通 UIView 容器
 
     static Class rowSubclass = Nil;
     if (!rowSubclass) {
@@ -330,47 +328,89 @@ static const void *kTHSXToolbarTouchedKey = &kTHSXToolbarTouchedKey;
     [CATransaction commit];
 }
 
-+ (void)startWatching {
-    if (THSXDisabled()) return;
++ (NSArray *)filterConfigItems:(NSArray *)items {
+    if (THSXDisabled() || ![items isKindOfClass:[NSArray class]] || items.count == 0) return items;
+    static NSArray<NSString *> *keys = nil;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (gBarTimer) return;
-
-            // 慢速：负责找到底栏
-            gBarTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            dispatch_source_set_timer(gBarTimer,
-                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)),
-                                      (uint64_t)(1.0 * NSEC_PER_SEC),
-                                      (uint64_t)(0.2 * NSEC_PER_SEC));
-            dispatch_source_set_event_handler(gBarTimer, ^{
-                [self ensureBar];
-            });
-            dispatch_resume(gBarTimer);
-
-            // 快速：底栏出现后高频纠正（App 一重排就抢回来）
-            gFastTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
-            dispatch_source_t fast = gFastTimer;
-            dispatch_source_set_timer(fast,
-                                      dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.2 * NSEC_PER_SEC)),
-                                      (uint64_t)(0.12 * NSEC_PER_SEC),
-                                      (uint64_t)(0.02 * NSEC_PER_SEC));
-            dispatch_source_set_event_handler(fast, ^{
-                UIView *row = gRow;
-                UIView *cell = gCommunityCell;
-                if (row && cell && row.window) {
-                    [self relayoutRow:row communityCell:cell];
-                }
-                UICollectionView *cv = gToolbarCV;
-                if (cv && cv.window) {
-                    [self layoutToolbar:cv];
-                }
-            });
-            dispatch_resume(fast);
-
-            [self ensureBar];
-        });
+        keys = @[@"title", @"text", @"name", @"itemTitle", @"buttonTitle", @"displayTitle"];
     });
+    NSMutableArray *kept = [NSMutableArray arrayWithCapacity:items.count];
+    BOOL removed = NO;
+    for (id item in items) {
+        BOOL drop = NO;
+        for (NSString *k in keys) {
+            SEL sel = NSSelectorFromString(k);
+            if (![item respondsToSelector:sel]) continue;
+            @try {
+                id v = [item valueForKey:k];
+                if ([v isKindOfClass:[NSString class]] && THSXBarTitleIsTarget((NSString *)v)) {
+                    drop = YES;
+                    break;
+                }
+            } @catch (NSException *e) {}
+        }
+        if (drop) {
+            removed = YES;
+        } else {
+            [kept addObject:item];
+        }
+    }
+    if (!removed || kept.count == 0) return items;
+    THSXLog(@"STOCK 数据源已过滤「社区/买期货」(%lu -> %lu)",
+            (unsigned long)items.count, (unsigned long)kept.count);
+    return [kept copy];
+}
+
++ (void)layoutToolbarView:(UIView *)toolbarView {
+    if (THSXDisabled() || !toolbarView || !toolbarView.window) return;
+    UICollectionView *cv = nil;
+    if ([toolbarView respondsToSelector:NSSelectorFromString(@"tapsCollectionView")]) {
+        @try {
+            id v = [toolbarView valueForKey:@"tapsCollectionView"];
+            if ([v isKindOfClass:[UICollectionView class]]) cv = (UICollectionView *)v;
+        } @catch (NSException *e) {}
+    }
+    if (!cv) {
+        NSMutableArray<UICollectionView *> *cvs = [NSMutableArray array];
+        THSXCollectToolbars(toolbarView, 0, cvs);
+        cv = cvs.firstObject;
+    }
+    if (cv) {
+        gToolbarCV = cv;
+        [self layoutToolbar:cv];
+    }
+}
+
++ (void)applyLayoutInView:(UIView *)root {
+    if (THSXDisabled() || !root) return;
+    UIWindow *key = root.window ?: THSXKeyWindow();
+    if (!key) return;
+    if (THSXBarIsOnTop(key)) {
+        [self relayoutRow:gRow communityCell:gCommunityCell];
+    } else {
+        UIButton *community = THSXFindButtonWithTitle(root, @"社区", 0);
+        if (community) {
+            UIView *cell = community.superview;
+            UIView *row = cell.superview;
+            if (cell && row) {
+                gRow = row;
+                gCommunityCell = cell;
+                [self attachLayoutHookToRow:row];
+                [self relayoutRow:row communityCell:cell];
+            }
+        }
+    }
+    NSMutableArray<UICollectionView *> *cvs = [NSMutableArray array];
+    THSXCollectToolbars(root, 0, cvs);
+    for (UICollectionView *cv in cvs) {
+        [self layoutToolbar:cv];
+        gToolbarCV = cv;
+    }
+}
+
++ (void)startWatching {
+    // 1.18.0: 已改为纯事件驱动（由 HXStockDetailBottomToolbarsView / VC 布局 hook 触发），不再启动常驻定时器
 }
 
 @end

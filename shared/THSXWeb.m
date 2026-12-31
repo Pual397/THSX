@@ -30,9 +30,11 @@
 #import "THSXWeb.h"
 #import "THSXCore.h"
 #import "THSXHQ.h"
+#import "THSXTab.h"
 #import <objc/runtime.h>
 
 static dispatch_source_t gWebTimer = nil;
+static BOOL gHQActive = NO;
 #if THSX_DIAG
 static NSString *gLastDOM = nil;
 static NSInteger gTick = 0;
@@ -186,7 +188,13 @@ static NSString *THSXJSInstall(BOOL clean) {
  "if(!st){st=document.createElement('style');st.id='thsx-style';document.head.appendChild(st);}"
  "st.textContent=CLEAN?'#applications,.applications-container,.applications-content{display:none!important}':'';"
  "window.__thsxApply=apply;window.__thsxLast=apply();"
- "if(!window.__thsxT){window.__thsxT=setInterval(function(){try{window.__thsxLast=apply();}catch(e){}},1500);}"
+ "if(!window.__thsxMO&&typeof MutationObserver!=='undefined'&&document.body){"
+ "var pend=null;"
+ "window.__thsxMO=new MutationObserver(function(){"
+ "if(pend){return;}"
+ "pend=setTimeout(function(){pend=null;try{window.__thsxLast=apply();}catch(e){}},350);"
+ "});"
+ "window.__thsxMO.observe(document.body,{childList:true,subtree:true});}"
  "return window.__thsxLast;"
  "})()", clean ? @"true" : @"false"];
 }
@@ -314,6 +322,10 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
 }
 
 + (void)tick {
+    if (![THSXTab isCurrentTabContaining:@"行情"]) {
+        [self setHQActive:NO];
+        return;
+    }
     UIWindow *key = THSXKeyWindow();
     if (!key) { [self resetSteady]; return; }
     NSArray<UIView *> *webviews = THSXFindWebViews(key);
@@ -411,13 +423,20 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     }
 }
 
-+ (void)startWatching {
-    if (THSXDisabled()) return;
++ (void)stopTimer {
+    if (gWebTimer) {
+        dispatch_source_cancel(gWebTimer);
+        gWebTimer = nil;
+    }
+    [self resetSteady];
+}
+
++ (void)startTimerIfNeeded {
     if (gWebTimer) return;
     gWebTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (!gWebTimer) return;
     dispatch_source_set_timer(gWebTimer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2.0 * NSEC_PER_SEC)),
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
                               (uint64_t)(2.0 * NSEC_PER_SEC),
                               (uint64_t)(0.3 * NSEC_PER_SEC));
     dispatch_source_set_event_handler(gWebTimer, ^{
@@ -426,7 +445,31 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
         }
     });
     dispatch_resume(gWebTimer);
-    THSXLog(@"WEB 巡检启动（H5 清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
+}
+
++ (void)setHQActive:(BOOL)active {
+    if (THSXDisabled()) {
+        gHQActive = NO;
+        [self stopTimer];
+        return;
+    }
+    if (gHQActive == active && ((active && gWebTimer != nil) || (!active && gWebTimer == nil))) {
+        return;
+    }
+    gHQActive = active;
+    if (active) {
+        [self startTimerIfNeeded];
+    } else {
+        [self stopTimer];
+    }
+}
+
++ (void)startWatching {
+    if (THSXDisabled()) return;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self setHQActive:[THSXTab isCurrentTabContaining:@"行情"]];
+    });
+    THSXLog(@"WEB 按需巡检就绪（H5 清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
 }
 
 #if THSX_DIAG
