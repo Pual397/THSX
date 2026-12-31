@@ -5,6 +5,7 @@
 
 #import "THSXTools.h"
 #import "THSXCore.h"
+#import "THSXSpeed.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -752,7 +753,7 @@ static UILabel *THSXFindExactTopLabel(UIView *root, NSString *text, UIWindow *wi
     return NO;
 }
 
-+ (void)jumpToZiXuanGuOnLaunch {
++ (void)jumpToHoldingsOnLaunch {
     static BOOL launched = NO;
     if (launched || THSXDisabled()) return;
     launched = YES;
@@ -763,9 +764,44 @@ static UILabel *THSXFindExactTopLabel(UIView *root, NSString *text, UIWindow *wi
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
                        dispatch_get_main_queue(), ^{
             if (done) return;
-            if ([self tryTapTopSubTab:@"自选股"]) done = YES;
+            if ([self tryTapHoldingsItem] || [self tryTapTopSubTab:@"持仓股"]) {
+                done = YES;
+            }
         });
     }
+}
+
++ (void)triggerBackgroundTradeAutoLogin {
+    static BOOL triggered = NO;
+    if (triggered || THSXDisabled() || ![THSXSpeed autoLoginTrade]) return;
+    triggered = YES;
+
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (THSXDisabled() || ![THSXSpeed autoLoginTrade]) return;
+        Class wtCls = NSClassFromString(@"WtLoginUtil");
+        if (!wtCls) return;
+        @try {
+            SEL canSel = NSSelectorFromString(@"canProcessAutoWtLogin");
+            BOOL can = NO;
+            if ([wtCls respondsToSelector:canSel]) {
+                BOOL (*canFn)(id, SEL) = (BOOL (*)(id, SEL))objc_msgSend;
+                can = canFn((id)wtCls, canSel);
+            }
+            if (!can) {
+                THSXLog(@"TRADE 后台自动登录：canProcessAutoWtLogin=NO，跳过");
+                return;
+            }
+            SEL procSel = NSSelectorFromString(@"processAutoWtLogin:loginBehaviorObj:isAfterWtRequest:");
+            if ([wtCls respondsToSelector:procSel]) {
+                void (*procFn)(id, SEL, BOOL, id, BOOL) = (void (*)(id, SEL, BOOL, id, BOOL))objc_msgSend;
+                procFn((id)wtCls, procSel, NO, nil, NO);
+                THSXLog(@"TRADE 已触发后台交易账户静默自动登录");
+            }
+        } @catch (NSException *e) {
+            THSXLog(@"TRADE 后台自动登录异常：%@", e.reason);
+        }
+    });
 }
 
 + (void)jumpToHoldings {

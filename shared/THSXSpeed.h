@@ -16,5 +16,6 @@
 + (BOOL)blockAds;
 + (BOOL)blockHomePreload;
 + (BOOL)blockAPM;
++ (BOOL)autoLoginTrade;
 
 @end

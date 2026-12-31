@@ -16,7 +16,8 @@
 + (void)show;
 + (void)hide;
 + (void)jumpToHoldings;
-+ (void)jumpToZiXuanGuOnLaunch;
++ (void)jumpToHoldingsOnLaunch;
++ (void)triggerBackgroundTradeAutoLogin;
 + (CGFloat)tabBarHeight;
 
 #if THSX_DIAG

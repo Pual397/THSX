@@ -26,7 +26,7 @@ static NSString *THSXSpeedConfigPath(void) {
                                                   encoding:NSUTF8StringEncoding
                                                      error:NULL];
     if (content == nil) {
-        [out addObjectsFromArray:@[@"ad", @"preload", @"apm"]];
+        [out addObjectsFromArray:@[@"ad", @"preload", @"apm", @"autologin"]];
     } else {
         for (NSString *line in [content componentsSeparatedByString:@"\n"]) {
             NSString *t = [[line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]] lowercaseString];
@@ -36,7 +36,7 @@ static NSString *THSXSpeedConfigPath(void) {
                 break;
             }
             if ([t isEqualToString:@"all"]) {
-                [out addObjectsFromArray:@[@"ad", @"preload", @"apm"]];
+                [out addObjectsFromArray:@[@"ad", @"preload", @"apm", @"autologin"]];
                 continue;
             }
             if (![out containsObject:t]) [out addObject:t];
@@ -60,6 +60,11 @@ static NSString *THSXSpeedConfigPath(void) {
 + (BOOL)blockAPM {
     if (THSXDisabled()) return NO;
     return [[self enabledTokens] containsObject:@"apm"];
+}
+
++ (BOOL)autoLoginTrade {
+    if (THSXDisabled()) return NO;
+    return [[self enabledTokens] containsObject:@"autologin"];
 }
 
 @end
