@@ -3,10 +3,21 @@ name: Build THSX debs (roothide)
 on:
   push:
   workflow_dispatch:
+    inputs:
+      build_diag:
+        description: "Also build diag (roothide) package"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   diag:
     name: Build diag (roothide)
+    if: ${{ (github.event_name == 'workflow_dispatch' && inputs.build_diag) || contains(github.event.head_commit.message, '[diag]') }}
     runs-on: macos-latest
     steps:
       - name: Checkout
