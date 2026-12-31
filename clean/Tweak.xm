@@ -12,6 +12,7 @@
 #import "THSXHQ.h"
 #import "THSXWeb.h"
 #import "THSXSpeed.h"
+#import "THSXGroupDrawer.h"
 
 #pragma mark - App 私有类声明（只为编译期类型）
 
@@ -174,6 +175,77 @@
 - (id)initWithFrame:(CGRect)frame configuration:(id)configuration {
     [THSXWeb installEarlyScriptOnConfig:configuration];
     return %orig;
+}
+
+%end
+
+#pragma mark - 左侧分组抽屉（编辑态并列图钉永久置顶 + 浏览态自适应双列）
+
+%hook _TtC11HXWatchList42GroupDrawerStockGroupEditableTableViewCell
+
+- (void)layoutSubviews {
+    %orig;
+    [THSXGroupDrawer layoutEditableCell:(UITableViewCell *)self];
+}
+
+%end
+
+%hook _TtC11HXWatchList25GroupDrawerViewController
+
+- (void)updateAllWatchListGroups:(id)groups {
+    id sorted = [THSXGroupDrawer reorderGroupsPayload:groups forDrawerVC:(UIViewController *)self];
+    %orig(sorted);
+}
+
+- (void)handleEventFromDrawerDidOpenNotification:(id)noti {
+    [THSXGroupDrawer invalidateLayoutForDrawerVC:(UIViewController *)self];
+    %orig;
+}
+
+- (void)quitEditModeAndRemoveAlertView {
+    [THSXGroupDrawer invalidateLayoutForDrawerVC:(UIViewController *)self];
+    %orig;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    NSInteger origCount = %orig;
+    return [THSXGroupDrawer visualRowCountForDrawerVC:(UIViewController *)self
+                                            tableView:tableView
+                                              section:section
+                                            origCount:origCount];
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [THSXGroupDrawer cellForDrawerVC:(UIViewController *)self
+                                  tableView:tableView
+                                  indexPath:indexPath
+                                  origBlock:^UITableViewCell *(NSIndexPath *origIP) {
+        return %orig(tableView, origIP);
+    }
+                                selectBlock:^(NSIndexPath *origIP) {
+        [(id<UITableViewDelegate>)self tableView:tableView didSelectRowAtIndexPath:origIP];
+    }];
+}
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    return [THSXGroupDrawer heightForDrawerVC:(UIViewController *)self
+                                    tableView:tableView
+                                    indexPath:indexPath
+                                   origHeight:^CGFloat(NSIndexPath *origIP) {
+        return %orig(tableView, origIP);
+    }];
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    BOOL handled = [THSXGroupDrawer handleDidSelectForDrawerVC:(UIViewController *)self
+                                                     tableView:tableView
+                                                     indexPath:indexPath
+                                                   selectBlock:^(NSIndexPath *origIP) {
+        %orig(tableView, origIP);
+    }];
+    if (!handled) {
+        %orig;
+    }
 }
 
 %end
