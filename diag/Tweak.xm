@@ -276,6 +276,14 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
     %orig;
     [THSXTab onTabControllerReady:self];
     [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [THSXTab onTabControllerAppear:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -311,13 +319,14 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
     %orig;
     [THSXTools hide];
-    [THSXWeb setHQActive:[THSXTab isCurrentTabContaining:@"行情"]];
+    [THSXWeb syncWithCurrentTab];
 }
 
 - (void)updateTabbar {
     %orig;
     [THSXTab onTabControllerLayout:self];
     [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
     THSXLog(@"TAB updateTabbar custom=%d vcs=%lu [%@]",
             [self hx_customTabBarActive],
             (unsigned long)self.viewControllers.count,
@@ -331,6 +340,16 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
         return;
     }
     %orig;
+    [THSXWeb syncWithCurrentTab];
+}
+
+%end
+
+%hook _TtC20HXHQMarketEssentials19MarketEssentialsDSL
+
+- (void)onDSLPageAppeared {
+    %orig;
+    [THSXWeb setHQActive:YES];
 }
 
 %end

@@ -23,6 +23,9 @@
 /// Tab 切换通知：进入行情页时启动巡检，离开行情页时立即停掉定时器
 + (void)setHQActive:(BOOL)active;
 
+/// 根据当前 Tab 状态自动同步启停（可安全在任意切页/布局回调里调用）
++ (void)syncWithCurrentTab;
+
 #if THSX_DIAG
 /// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）
 + (NSString *)idleDump;

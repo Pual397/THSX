@@ -321,8 +321,15 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     gForceFull = YES;
 }
 
++ (BOOL)shouldRunOnCurrentTab {
+    if ([THSXTab isCurrentTabContaining:@"自选"] || [THSXTab isCurrentTabContaining:@"交易"]) {
+        return NO;
+    }
+    return YES;
+}
+
 + (void)tick {
-    if (![THSXTab isCurrentTabContaining:@"行情"]) {
+    if (![self shouldRunOnCurrentTab]) {
         [self setHQActive:NO];
         return;
     }
@@ -464,10 +471,14 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     }
 }
 
++ (void)syncWithCurrentTab {
+    [self setHQActive:[self shouldRunOnCurrentTab]];
+}
+
 + (void)startWatching {
     if (THSXDisabled()) return;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self setHQActive:[THSXTab isCurrentTabContaining:@"行情"]];
+        [self syncWithCurrentTab];
     });
     THSXLog(@"WEB 按需巡检就绪（H5 清理块：%@）", [[self cleanTokens] componentsJoinedByString:@","]);
 }

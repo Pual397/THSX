@@ -447,33 +447,58 @@ static BOOL THSXIsTabItemView(UIView *view) {
 
 #pragma mark - 默认页与事件驱动（无常驻定时器）
 
-+ (void)applyDefaultTabOn:(UITabBarController *)tc {
-    if (gDefaultTabApplied || !tc) return;
+static BOOL gStartupGuardScheduled = NO;
+
++ (void)forceSelectZiXuanOn:(UITabBarController *)tc {
+    if (!tc) return;
     NSArray<UIViewController *> *vcs = tc.viewControllers;
     if (vcs.count < 2) return;
 
     NSInteger idx = [self indexOfTabContaining:@"自选" in:vcs];
     if (idx < 0) return;
-    gDefaultTabApplied = YES;
     if ((NSInteger)tc.selectedIndex == idx) {
-        THSXLog(@"TAB 首帧已在自选页（index=%ld）", (long)idx);
+        gDefaultTabApplied = YES;
         return;
     }
     [tc setSelectedIndex:(NSUInteger)idx];
-    THSXLog(@"TAB 首帧直达自选页（index=%ld）", (long)idx);
+    if ([tc respondsToSelector:NSSelectorFromString(@"hx_selectTabAtIndex:")]) {
+        void (*fn)(id, SEL, long) = (void (*)(id, SEL, long))objc_msgSend;
+        fn(tc, NSSelectorFromString(@"hx_selectTabAtIndex:"), (long)idx);
+    }
+    THSXLog(@"TAB 切到自选页（index=%ld）", (long)idx);
 }
 
 + (void)onTabControllerReady:(UITabBarController *)tc {
     if (THSXDisabled() || !tc) return;
     gTabController = tc;
-    [self applyDefaultTabOn:tc];
+    [self forceSelectZiXuanOn:tc];
     [self onTabControllerLayout:tc];
+}
+
++ (void)onTabControllerAppear:(UITabBarController *)tc {
+    if (THSXDisabled() || !tc) return;
+    gTabController = tc;
+    if (!gStartupGuardScheduled) {
+        gStartupGuardScheduled = YES;
+        // 同花顺启动后 0.3~1.5s 内可能自行恢复上次 Tab，这里在冷启动短窗口补 3 次校验（不常驻）
+        [self forceSelectZiXuanOn:tc];
+        __weak UITabBarController *weakTC = tc;
+        NSArray<NSNumber *> *delays = @[@0.25, @0.7, @1.3];
+        for (NSNumber *d in delays) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                UITabBarController *strongTC = weakTC;
+                if (!strongTC) return;
+                [self forceSelectZiXuanOn:strongTC];
+                [self onTabControllerLayout:strongTC];
+            });
+        }
+    }
 }
 
 + (void)onTabControllerLayout:(UITabBarController *)tc {
     if (THSXDisabled() || !tc) return;
     gTabController = tc;
-    if (!gDefaultTabApplied) [self applyDefaultTabOn:tc];
     UIView *bar = [self tabBarViewOf:tc];
     if (bar) [self applyVisibilityIn:bar depth:0];
     [self applyTabBarAppearanceFor:tc];
@@ -492,11 +517,20 @@ static BOOL THSXIsTabItemView(UIView *view) {
         }
     }
     if (!tc) return NO;
+    NSArray<UIViewController *> *vcs = tc.viewControllers;
+    NSInteger kwIdx = [self indexOfTabContaining:keyword in:vcs];
+    if (kwIdx >= 0 && (NSInteger)tc.selectedIndex == kwIdx) return YES;
+
     UIViewController *sel = tc.selectedViewController;
     if (!sel) return NO;
     NSString *title = sel.tabBarItem.title ?: sel.title;
     if (!title.length && [sel isKindOfClass:[UINavigationController class]]) {
-        title = ((UINavigationController *)sel).topViewController.title;
+        UIViewController *top = ((UINavigationController *)sel).topViewController;
+        title = top.title;
+        if ([keyword isEqualToString:@"行情"] && top) {
+            NSString *cls = NSStringFromClass([top class]);
+            if ([cls containsString:@"HXHQ"] || [cls containsString:@"HQMarket"]) return YES;
+        }
     }
     return [title isKindOfClass:[NSString class]] && [title containsString:keyword];
 }
@@ -514,7 +548,7 @@ static BOOL THSXIsTabItemView(UIView *view) {
         if (!key) return;
         UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
         if ([tabVC isKindOfClass:[UITabBarController class]]) {
-            [self onTabControllerReady:(UITabBarController *)tabVC];
+            [self onTabControllerAppear:(UITabBarController *)tabVC];
         }
     });
 }

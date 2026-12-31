@@ -78,6 +78,14 @@
     %orig;
     [THSXTab onTabControllerReady:self];
     [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    %orig;
+    [THSXTab onTabControllerAppear:self];
+    [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -96,6 +104,7 @@
     %orig;
     [THSXTab onTabControllerLayout:self];
     [THSXTools ensureGestureInstalledOnTabController:self];
+    [THSXWeb syncWithCurrentTab];
 }
 
 - (void)setSelectedIndex:(NSUInteger)selectedIndex {
@@ -121,7 +130,7 @@
 
     %orig;
     [THSXTools hide];
-    [THSXWeb setHQActive:[THSXTab isCurrentTabContaining:@"行情"]];
+    [THSXWeb syncWithCurrentTab];
 }
 
 - (void)hx_selectTabAtIndex:(long)index {
@@ -131,6 +140,16 @@
         return;
     }
     %orig;
+    [THSXWeb syncWithCurrentTab];
+}
+
+%end
+
+%hook _TtC20HXHQMarketEssentials19MarketEssentialsDSL
+
+- (void)onDSLPageAppeared {
+    %orig;
+    [THSXWeb setHQActive:YES];
 }
 
 %end
