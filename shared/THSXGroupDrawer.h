@@ -22,6 +22,9 @@
 /// 数据层重排：拦截 updateAllWatchListGroups:，把永久置顶的分组排到最前
 + (id)reorderGroupsPayload:(id)groups forDrawerVC:(UIViewController *)vc;
 
+/// 通用分组模型数组重排（适用于 HXWatchlistGroupProvider / UGCImpl / ListenerManager）
++ (id)reorderGroupModels:(id)groups;
+
 /// 抽屉是否在编辑态
 + (BOOL)isDrawerInEditMode:(UIViewController *)vc tableView:(UITableView *)tv;
 

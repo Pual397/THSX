@@ -435,6 +435,19 @@ static BOOL THSXIsDarkView(UIView *v) {
     BOOL pinned = [self togglePin:name];
     [self stylePinButton:btn pinned:pinned];
 
+    // 通知底层 HXWatchlistGroupsDataService 立即重读并广播新排序
+    Class svcCls = NSClassFromString(@"HXWatchlistGroupsDataService");
+    if (svcCls) {
+        SEL selShared = NSSelectorFromString(@"shared");
+        SEL selRefresh = NSSelectorFromString(@"refreshLocalWatchlistGroups");
+        if ([svcCls respondsToSelector:selShared]) {
+            id svc = ((id (*)(id, SEL))objc_msgSend)((id)svcCls, selShared);
+            if (svc && [svc respondsToSelector:selRefresh]) {
+                ((void (*)(id, SEL))objc_msgSend)(svc, selRefresh);
+            }
+        }
+    }
+
     UIViewController *drawerVC = THSXParentDrawerVC(cell);
     if (drawerVC) {
         [self invalidateLayoutForDrawerVC:drawerVC];
@@ -500,6 +513,34 @@ static BOOL THSXIsDarkView(UIView *v) {
 }
 
 #pragma mark - 数据层置顶重排
+
++ (id)reorderGroupModels:(id)groups {
+    if (THSXDisabled() || ![groups isKindOfClass:[NSArray class]]) return groups;
+    NSArray *arr = (NSArray *)groups;
+    NSArray<NSString *> *pins = [self pinnedNames];
+    if (pins.count == 0 || arr.count < 2) return groups;
+
+    NSMutableArray *pinnedObjs = [NSMutableArray array];
+    NSMutableIndexSet *used = [NSMutableIndexSet indexSet];
+    for (NSString *pinName in pins) {
+        for (NSUInteger i = 0; i < arr.count; i++) {
+            if ([used containsIndex:i]) continue;
+            NSString *n = THSXExtractNameFromModel(arr[i]);
+            if (n.length && [n isEqualToString:pinName]) {
+                [pinnedObjs addObject:arr[i]];
+                [used addIndex:i];
+            }
+        }
+    }
+    if (pinnedObjs.count == 0) return groups;
+
+    NSMutableArray *reordered = [NSMutableArray arrayWithCapacity:arr.count];
+    [reordered addObjectsFromArray:pinnedObjs];
+    for (NSUInteger i = 0; i < arr.count; i++) {
+        if (![used containsIndex:i]) [reordered addObject:arr[i]];
+    }
+    return [groups isKindOfClass:[NSMutableArray class]] ? reordered : [reordered copy];
+}
 
 + (id)reorderGroupsPayload:(id)groups forDrawerVC:(UIViewController *)vc {
     if (THSXDisabled() || !groups) return groups;

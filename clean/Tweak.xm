@@ -199,6 +199,58 @@
 
 %end
 
+%hook HXWatchlistGroupProvider
+
+- (id)getAllWatchlistGroups {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCImplementation
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCOfflineImpl
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCOfflineInstantImpl
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsListenerManager
+
+- (void)notifyListenersForAllWatchListGroups:(id)groups {
+    %orig([THSXGroupDrawer reorderGroupModels:groups]);
+}
+
+%end
+
 #pragma mark - 宫格数据上限（行数取决于"我的应用"有多少）
 
 %hook HXFeedAppCloudCacheManager

@@ -399,6 +399,58 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %end
 
+%hook HXWatchlistGroupProvider
+
+- (id)getAllWatchlistGroups {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCImplementation
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCOfflineImpl
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsUGCOfflineInstantImpl
+
++ (id)getAllWatchlistGroupsWithContext:(id)ctx {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
++ (id)getSpecifiedWatchlistGroupsWithContext:(id)ctx groupType:(long long)type {
+    return [THSXGroupDrawer reorderGroupModels:%orig];
+}
+
+%end
+
+%hook HXWatchlistGroupsListenerManager
+
+- (void)notifyListenersForAllWatchListGroups:(id)groups {
+    %orig([THSXGroupDrawer reorderGroupModels:groups]);
+}
+
+%end
+
 #pragma mark - 首页宫格：解除"只能两栏"的深层限制
 
 // HXGridAppDataService -setMaxShowCount: 只是转发到
