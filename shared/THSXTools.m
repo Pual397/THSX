@@ -514,7 +514,7 @@ static UIColor *THSXSheetDimColor(void) {
         return;
     }
     if ([title containsString:@"自选"]) {
-        [THSXTools jumpToHoldings];
+        [THSXTools toggleHoldingsOrZiXuanGu];
         return;
     }
 }
@@ -753,6 +753,100 @@ static UILabel *THSXFindExactTopLabel(UIView *root, NSString *text, UIWindow *wi
     return NO;
 }
 
+static BOOL gInHoldingsPage = NO;
+
+static BOOL THSXLabelLooksSelected(UILabel *label) {
+    if (!label) return NO;
+    UIView *p = label;
+    NSInteger g = 0;
+    while (p && g++ < 6) {
+        if ([p isKindOfClass:[UIControl class]] && ((UIControl *)p).isSelected) return YES;
+        if ([p isKindOfClass:[UICollectionViewCell class]] && ((UICollectionViewCell *)p).isSelected) return YES;
+        p = p.superview;
+    }
+    return NO;
+}
+
+static BOOL THSXIsCurrentlyInHoldings(void) {
+    UIWindow *key = THSXKeyWindow();
+    if (!key) return gInHoldingsPage;
+    // 1) 优先看顶部「持仓股」vs「自选股」选中态 / 字号
+    UILabel *hLabel = THSXFindExactTopLabel(key, @"持仓股", key, 0);
+    UILabel *zLabel = THSXFindExactTopLabel(key, @"自选股", key, 0);
+    if (hLabel && zLabel) {
+        BOOL hSel = THSXLabelLooksSelected(hLabel);
+        BOOL zSel = THSXLabelLooksSelected(zLabel);
+        if (hSel != zSel) return hSel;
+        CGFloat hf = hLabel.font.pointSize, zf = zLabel.font.pointSize;
+        if (fabs(hf - zf) > 0.5) return hf > zf;
+    }
+    // 2) 看页面内是否出现持仓页特征文案
+    if (THSXFindLabelWithText(key, @"持仓盈亏", 0) ||
+        THSXFindLabelWithText(key, @"当日盈亏", 0) ||
+        THSXFindLabelWithText(key, @"总资产", 0)) {
+        return YES;
+    }
+    return gInHoldingsPage;
+}
+
++ (void)toggleHoldingsOrZiXuanGu {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIWindow *key = THSXKeyWindow();
+        if (!key) return;
+
+        BOOL onZiXuanTab = NO;
+        UIViewController *tabVC = THSXFindTabController(key.rootViewController, 0);
+        if ([tabVC isKindOfClass:[UITabBarController class]]) {
+            UITabBarController *tc = (UITabBarController *)tabVC;
+            NSArray<UIViewController *> *vcs = tc.viewControllers;
+            for (NSUInteger i = 0; i < vcs.count; i++) {
+                NSString *title = vcs[i].tabBarItem.title ?: vcs[i].title;
+                if ([title isKindOfClass:[NSString class]] && [title containsString:@"自选"]) {
+                    onZiXuanTab = (tc.selectedIndex == i);
+                    if (!onZiXuanTab) [tc setSelectedIndex:i];
+                    break;
+                }
+            }
+        }
+
+        if (onZiXuanTab && THSXIsCurrentlyInHoldings()) {
+            // 当前已在「持仓股」→ 跳回「自选股」
+            if ([self tryTapTopSubTab:@"自选股"]) {
+                gInHoldingsPage = NO;
+                return;
+            }
+            __block BOOL done = NO;
+            for (NSNumber *d in @[@0.2, @0.5, @0.9]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (done) return;
+                    if ([self tryTapTopSubTab:@"自选股"]) {
+                        done = YES;
+                        gInHoldingsPage = NO;
+                    }
+                });
+            }
+        } else {
+            // 不在「持仓股」→ 跳转到「持仓股」
+            if (onZiXuanTab && ([self tryTapHoldingsItem] || [self tryTapTopSubTab:@"持仓股"])) {
+                gInHoldingsPage = YES;
+                return;
+            }
+            __block BOOL done = NO;
+            for (NSNumber *d in @[@0.25, @0.6, @1.1, @1.8]) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(d.doubleValue * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), ^{
+                    if (done) return;
+                    if ([self tryTapHoldingsItem] || [self tryTapTopSubTab:@"持仓股"]) {
+                        done = YES;
+                        gInHoldingsPage = YES;
+                    }
+                });
+            }
+        }
+    });
+}
+
 + (void)jumpToHoldingsOnLaunch {
     static BOOL launched = NO;
     if (launched || THSXDisabled()) return;
@@ -766,6 +860,7 @@ static UILabel *THSXFindExactTopLabel(UIView *root, NSString *text, UIWindow *wi
             if (done) return;
             if ([self tryTapHoldingsItem] || [self tryTapTopSubTab:@"持仓股"]) {
                 done = YES;
+                gInHoldingsPage = YES;
             }
         });
     }

@@ -26,6 +26,9 @@
 /// 根据当前 Tab 状态自动同步启停（可安全在任意切页/布局回调里调用）
 + (void)syncWithCurrentTab;
 
+/// 在 WKWebView 初始化时注入 DocumentStart 级 UserScript（行情 H5 首帧绘制前秒隐藏宫格）
++ (void)installEarlyScriptOnConfig:(id)configuration;
+
 #if THSX_DIAG
 /// 稳态早退的状态与计数（全量注入 / 心跳 / 静默轮数）
 + (NSString *)idleDump;

@@ -239,6 +239,24 @@ CGFloat THSXHQCollapseHeader(void) {
     [self sweepView:key depth:0];
 }
 
++ (void)collapseImmediatelyForView:(UIView *)essView {
+    if (THSXDisabled() || !essView) return;
+    if (![self shouldClean:@"review"]) return;
+    gEssLive = essView;
+    essView.hidden = YES;
+    UIView *flex = essView.superview;
+    if (flex && [NSStringFromClass([flex class]) rangeOfString:@"Flex"].location != NSNotFound) {
+        flex.hidden = YES;
+    }
+    THSXHQCollapseHeaderEx(NULL);
+    __weak UIView *weakEss = essView;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!weakEss || !weakEss.window) return;
+        gEssLive = weakEss;
+        THSXHQCollapseHeaderEx(NULL);
+    });
+}
+
 + (void)startWatching {
     if (THSXDisabled()) {
         THSXLog(@"检测到 Documents/THSX/disable，全部清理不启用");

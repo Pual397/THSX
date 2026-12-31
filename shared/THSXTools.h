@@ -16,6 +16,7 @@
 + (void)show;
 + (void)hide;
 + (void)jumpToHoldings;
++ (void)toggleHoldingsOrZiXuanGu;
 + (void)jumpToHoldingsOnLaunch;
 + (void)triggerBackgroundTradeAutoLogin;
 + (CGFloat)tabBarHeight;

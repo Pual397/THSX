@@ -31,6 +31,7 @@
 #import "THSXCore.h"
 #import "THSXHQ.h"
 #import "THSXTab.h"
+#import <objc/message.h>
 #import <objc/runtime.h>
 
 static dispatch_source_t gWebTimer = nil;
@@ -438,14 +439,55 @@ static NSString *THSXJSHeartbeat(CGFloat pt, CGFloat vwPt) {
     [self resetSteady];
 }
 
++ (void)installEarlyScriptOnConfig:(id)configuration {
+    if (THSXDisabled() || !configuration) return;
+    BOOL cleanGrid = [self shouldClean:@"grid"] || [THSXHQ shouldClean:@"functions"];
+    BOOL cleanReview = [THSXHQ shouldClean:@"review"];
+    if (!cleanGrid && !cleanReview) return;
+
+    static const void *kEarlyScriptKey = &kEarlyScriptKey;
+    if (objc_getAssociatedObject(configuration, kEarlyScriptKey)) return;
+
+    SEL selUCC = NSSelectorFromString(@"userContentController");
+    if (![configuration respondsToSelector:selUCC]) return;
+    id ucc = ((id (*)(id, SEL))objc_msgSend)(configuration, selUCC);
+    if (!ucc) return;
+
+    Class scriptCls = NSClassFromString(@"WKUserScript");
+    SEL selInit = NSSelectorFromString(@"initWithSource:injectionTime:forMainFrameOnly:");
+    SEL selAdd = NSSelectorFromString(@"addUserScript:");
+    if (!scriptCls || ![ucc respondsToSelector:selAdd]) return;
+
+    // DocumentStart(0) 注入：仅在 hqMarket 页面生效，首帧绘制前直接藏掉宫格与收拢 #iosHead，零闪烁、零额外轮询
+    NSString *css = cleanGrid
+        ? @"#applications,.applications-container,.applications-content{display:none!important}"
+        : @"";
+    NSString *src = [NSString stringWithFormat:
+@"(function(){"
+ "if(!location||!location.href||location.href.indexOf('hqMarket')<0){return;}"
+ "var css='%@';"
+ "if(css){"
+ "var st=document.createElement('style');st.id='thsx-early-style';st.textContent=css;"
+ "(document.head||document.documentElement).appendChild(st);}"
+ "})();", css];
+
+    id allocObj = ((id (*)(id, SEL))objc_msgSend)((id)scriptCls, @selector(alloc));
+    if (![allocObj respondsToSelector:selInit]) return;
+    id script = ((id (*)(id, SEL, NSString *, NSInteger, BOOL))objc_msgSend)(allocObj, selInit, src, 0, YES);
+    if (!script) return;
+    ((void (*)(id, SEL, id))objc_msgSend)(ucc, selAdd, script);
+    objc_setAssociatedObject(configuration, kEarlyScriptKey, @(YES), OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    THSXLog(@"WEB 已装载 DocumentStart 首帧隐藏脚本");
+}
+
 + (void)startTimerIfNeeded {
     if (gWebTimer) return;
     gWebTimer = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
     if (!gWebTimer) return;
     dispatch_source_set_timer(gWebTimer,
-                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)),
-                              (uint64_t)(2.0 * NSEC_PER_SEC),
-                              (uint64_t)(0.3 * NSEC_PER_SEC));
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.05 * NSEC_PER_SEC)),
+                              (uint64_t)(1.5 * NSEC_PER_SEC),
+                              (uint64_t)(0.1 * NSEC_PER_SEC));
     dispatch_source_set_event_handler(gWebTimer, ^{
         @autoreleasepool {
             [self tick];

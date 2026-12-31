@@ -347,9 +347,33 @@ static NSArray *THSXFilterItems(NSArray *items, NSString *tag) {
 
 %hook _TtC20HXHQMarketEssentials19MarketEssentialsDSL
 
+- (id)initWithContext:(id)ctx node:(id)node {
+    id obj = %orig;
+    if ([obj isKindOfClass:[UIView class]]) {
+        [THSXHQ collapseImmediatelyForView:(UIView *)obj];
+    }
+    return obj;
+}
+
 - (void)onDSLPageAppeared {
     %orig;
+    [THSXHQ collapseImmediatelyForView:(UIView *)self];
     [THSXWeb setHQActive:YES];
+}
+
+- (void)onDSLPageRefreshed:(id)arg {
+    %orig;
+    [THSXHQ collapseImmediatelyForView:(UIView *)self];
+    [THSXWeb setHQActive:YES];
+}
+
+%end
+
+%hook WKWebView
+
+- (id)initWithFrame:(CGRect)frame configuration:(id)configuration {
+    [THSXWeb installEarlyScriptOnConfig:configuration];
+    return %orig;
 }
 
 %end
