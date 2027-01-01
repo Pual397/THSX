@@ -4,6 +4,31 @@
 
 ---
 
+## v1.19.2 (全面提速重构 + 直达持仓股/后台自动登录 + 分组永久置顶 + 行情秒隐藏)
+
+**以 `clean` 版为日常主力构建（适配同花顺至尊版 12.19.00）**
+
+- **全面去轮询（事件驱动重构）**：
+  - 移除 `THSXStockBar`（`0.12s` + `1.0s`）、`THSXTab`（`0.8s`）、`THSXTools`（`1.5s`）、`THSXHQ`（`1.5s`）共 5 个常驻主线程定时器与全窗口扫描；
+  - 改为精确 Hook `TabBarControllerEx` 布局与切页回调、`HXStockDetailBottomToolbarsView` 数据源（直接过滤「社区」「买期货」）；
+  - `THSXWeb` 仅在行情 Tab 激活时启停巡检，在「自选」「交易」页实现**整个插件零常驻定时器、零视图树扫描**。
+- **冷启动加速与交易直达**：
+  - 启动首帧直达「自选」并自动点进「持仓股」；
+  - 冷启动 `1.2s` 后在满足 `WtLoginUtil +canProcessAutoWtLogin` 时静默触发交易账户后台自动登录；
+  - 长按「自选」升级为在「持仓股 ↔ 自选股」间智能切换；
+  - 工具浮窗去除启动 `1.2s` 强行实例化整棵首页 VC 并常驻 60 秒的逻辑，改为纯数据层按需预热（`HXFeedAppManagerDataService` / `HXFeedAppCloudCacheManager` / `HXFeedAppCloudStoreService`），仅长按且缓存为空时才兜底。
+- **宿主提速模块 `THSXSpeed`**（开关 `Documents/THSX/speed.txt`，默认 `ad`+`preload`+`apm`+`autologin` 全开）：
+  - 跳过开屏广告（`HXKaiPingAdManager`）、屏蔽切交易 Tab 拉广告、首页大图与分时广告；
+  - 拦截隐藏首页的 `HXHomePagePreLoadRequest` 预加载；
+  - 停用 `HXAPMHangMonitor` 主线程卡顿抓栈、`HXAPMEventMonitor` 及广告日志上报。
+- **行情页秒隐藏**：
+  - `WKWebView` 初始化注入 `AtDocumentStart` 级 `WKUserScript`（仅对 `hqMarket` 生效，首帧绘制前即隐藏 H5 功能宫格），JS 侧以防抖 `MutationObserver` 替代 `1.5s` 全量 `setInterval`；
+  - Hook `MarketEssentialsDSL`（`initWithContext:node:` / `onDSLPageAppeared` / `onDSLPageRefreshed:`）当帧立即隐藏「晚间复盘/收盘点评」并收拢宿主 cell 高度。
+- **左侧分组抽屉永久置顶（`THSXGroupDrawer`）**：
+  - 长按分组进入编辑态后，在原生「置顶」按钮旁并列新增图钉按钮（橙红实心 = 已永久置顶），点击即时写入 `Documents/THSX/pin-groups.txt` 并调用 `refreshLocalWatchlistGroups` 刷新；
+  - Hook `HXWatchlistGroupProvider` / `HXWatchlistGroupsUGC*Impl` / `HXWatchlistGroupsListenerManager`，自选分组与动态分组均可永久置顶，不污染云端数据。
+- **CI 优化**：默认推送仅构建 `clean` 版，按需触发 `diag` 版，并开启 `concurrency` 自动取消旧排队任务。
+
 ## v1.17.0 (板块指数详情页底栏去按钮 + 详情页底部空白根因修复)
 
 **两个壳同步生效**
